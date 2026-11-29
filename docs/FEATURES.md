@@ -23,7 +23,7 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
 ## 2. Navigation, layout and look
 
-- **Left menu** (dark sidebar) with sections: Workspace, Customer Management, Item Management, Purchases & Expenses, Settings.
+- **Left menu** (dark sidebar) with sections: Workspace, Customer & Item Management, Purchases & Expenses, Settings.
 - Pages: **Generate Invoice**, **View All Invoices**, **Reports**, **Customer Details**, **Item Details**, **Purchase Bills**, **Suppliers**, **Expenses**, **Business & Invoice Setup** (Seller Info, Invoice Details, Bank & UPI, Terms & Conditions, Signature), **Invoice Templates**, **Backup & Restore**, **Trash**.
 - **Drawers**: adding and editing open a drawer from the right. A drawer opened from another drawer sits on top of it (narrower, so the first one shows behind it); **Esc** closes only the top one.
 - **Database button** at the bottom of the sidebar: green "Connected" or red "Not connected", with an upward dropdown to *Connect Database* and *Disconnect Database*.

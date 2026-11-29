@@ -82,6 +82,7 @@ const HI = {
   'Customer Management': 'ग्राहक प्रबंधन',
   'Customer Details': 'ग्राहक विवरण',
   'Item Management': 'वस्तु प्रबंधन',
+  'Customer & Item Management': 'ग्राहक और वस्तु प्रबंधन',
   'Item Details': 'वस्तु विवरण',
   'Settings': 'सेटिंग्स',
   'Business & Invoice Setup': 'व्यवसाय एवं चालान सेटअप',
