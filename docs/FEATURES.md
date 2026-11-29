@@ -1,6 +1,6 @@
 # InvoiceGen – Feature and Functionality List
 
-A GST invoice and quotation web app that runs entirely in the browser. It has **no server and no external database or API**: data is kept in CSV files (plus a pictures folder and a settings file) in a folder on your computer, read and written through the browser's File System Access API. A few settings are also cached in the browser's local storage.
+A GST invoice, quotation, payments, purchases and expenses web app that runs entirely in the browser. It has **no server and no external database or API**: data is kept in CSV files (plus a pictures folder and a settings file) in a folder on your computer, read and written through the browser's File System Access API. A few settings are also cached in the browser's local storage.
 
 Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
@@ -10,9 +10,9 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
 | Item | Detail |
 |---|---|
-| App type | Single-page web app: `index.html`, `app.js`, `i18n.js`, `folder-data.js`, `style.css` |
+| App type | Single-page web app: `app.html`, `app.js`, `i18n.js`, `folder-data.js`, `style.css`, plus `payments.js`, `statement.js`, `creditnotes.js`, `purchases.js` and `expenses.js` (loaded by `app.html`); `index.html` is the guide page |
 | Libraries | **All stored locally** in `lib/`: Bootstrap 5.3.3, qrcode-generator 1.4.4, html2pdf.js 0.10.1, JSZip 3.10.1 (versions and licences in `lib/THIRD-PARTY.md`). **Fonts** (Inter, Noto Sans Devanagari) are stored in `fonts/`. Keep `lib/` and `fonts/` next to `index.html`. |
-| Database | Six CSV files in the `csv/` folder: `customers.csv`, `items.csv`, `seller.csv`, `bank.csv`, `terms.csv`, `invoices.csv` |
+| Database | CSV files in the data folder: `customers.csv`, `items.csv`, `seller.csv`, `bank.csv`, `terms.csv`, `invoices.csv` (invoices, quotations, drafts, credit notes and cancelled invoices), `payments.csv` (payments received), `suppliers.csv`, `purchases.csv` (purchase bills, their payments and debit notes), `supplies.csv` (challans) and `expenses.csv`. A folder from an older version gets the missing files, empty, when it is connected |
 | Also in the database folder | `images/` (logo and signature picture files, each stored once), `app-settings.json` (template, numbering, language and backup-reminder settings), and, after the first clean-up of an older database, `invoices.before-image-cleanup.csv` and `seller.before-image-cleanup.csv` (safety copies that can be deleted later) |
 | File access | File System Access API (Chrome / Edge). The chosen folder is remembered in the browser (IndexedDB) and re-connected on the next visit when permission allows |
 | Browser storage (localStorage) | Current invoice in progress, template settings, numbering settings, language, backup reminder settings (a cache of what is also kept in `app-settings.json`) |
@@ -23,8 +23,9 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
 ## 2. Navigation, layout and look
 
-- **Left menu** (dark sidebar) with sections: Workspace, Customer Management, Item Management, Settings.
-- Pages: **Generate Invoice**, **View All Invoices**, **Customer Details**, **Item Details**, **Business & Invoice Setup** (Seller Info, Invoice Details, Bank & UPI, Terms & Conditions, Signature), **Invoice Templates**, **Backup & Restore**.
+- **Left menu** (dark sidebar) with sections: Workspace, Customer Management, Item Management, Purchases & Expenses, Settings.
+- Pages: **Generate Invoice**, **View All Invoices**, **Reports**, **Customer Details**, **Item Details**, **Purchase Bills**, **Suppliers**, **Expenses**, **Business & Invoice Setup** (Seller Info, Invoice Details, Bank & UPI, Terms & Conditions, Signature), **Invoice Templates**, **Backup & Restore**, **Trash**.
+- **Drawers**: adding and editing open a drawer from the right. A drawer opened from another drawer sits on top of it (narrower, so the first one shows behind it); **Esc** closes only the top one.
 - **Database button** at the bottom of the sidebar: green "Connected" or red "Not connected", with an upward dropdown to *Connect Database* and *Disconnect Database*.
 - **Language box** in the top right of the header, on every page (English / हिन्दी).
 - **Invoice toolbar** (Generate Invoice): Price Mode, Copies to Print, a divider, then the **Quotation** switch, plus New Invoice, Preview and Invoice Actions. From 768px to 991px wide it stays on one line.
@@ -149,7 +150,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 ## 8. View All Invoices
 
-- Tabs: **Saved Invoices**, **Draft Invoices**, **Quotations**, each with a count.
+- Tabs: **Saved Invoices**, **Draft Invoices**, **Quotations**, **Credit Notes**, each with a count. Every table shows the newest first until you sort it.
 - **Period filter**: All time, This month, Last month, This quarter, This financial year, Custom range.
 - **KPI cards**: Total Invoiced, This Month's Sales (with change versus last month), Average Invoice Value, Top Customer.
 - Search by invoice number or customer name; sortable columns; pagination with a rows-per-page choice.
@@ -157,6 +158,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Share** opens a window with the invoice as a **picture** (the whole invoice, even a long one) and a **Copy as image** button. After copying, paste it into the WhatsApp chat (or any app) with Ctrl+V. If the browser refuses to copy, the window says how to copy it by hand. The window shows a quotation the same way.
 - **View** opens a side drawer with the full preview. Saved invoices can be printed there (**Print Invoice**); quotations get **Edit Quotation**, **Convert to Invoice** and **Print Quotation**; drafts get **Edit**, **Save Draft** and **Save & Print** (which numbers and finalises them).
 - **Delete** removes a record with confirmation.
+- **Payment column** on saved invoices: **Paid**, **Part paid** (with "₹X of ₹Y") or **Not paid**, a **Due in N days** or **Overdue · N days** tag, and **+ Record payment** while money is due. A filter shows only paid, part paid, not paid or overdue invoices, and a **Money Owed** card shows the total due (click it to filter). See section 12.
 
 ---
 
@@ -178,6 +180,8 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Bulk actions** on selected customers: Share on WhatsApp (one chat at a time with a template message using `{name}` and `{business}`), Export selected to CSV, Mark active / inactive, Delete.
 - **Customer detail drawer** (click a name): contact details, billing summary (total billed, GST collected, invoice count, first and last invoice), invoice history (drafts show a Draft badge), top items bought, quick **WhatsApp** and **Call** buttons, **Edit**, and **New invoice for this customer**.
 - GSTIN format validation.
+- **Money Owed** column: what each customer still has to pay, with how many invoices are overdue, and a **Statement** link (section 12).
+- The CSV template has the same columns as the table and one example row.
 
 ---
 
@@ -195,10 +199,81 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Bulk actions**: Set GST %, Mark active / inactive, Delete.
 - **Item detail drawer**: rate, GST, cost and margin, sales statistics, recent invoices, price history.
 - New items appear at the top of the table.
+- Prices use the same three names everywhere (table, drawers, CSV): **Purchase price**, **Retail price**, **Wholesale price**.
+- The CSV template has the same columns as the table and one example row. On import, a unit or GST rate the app does not know is reported (with the row) instead of being changed silently; common spellings such as "pcs" or "18 %" are understood.
+- Stock also moves with purchases: a purchase bill or challan adds stock, a debit note (goods returned to a supplier) takes it off, and a credit note for returned goods puts it back.
 
 ---
 
-## 12. Business & Invoice Setup
+## 12. Payments, due dates and customer statements
+
+- **Record payment** drawer (from the payment badge or **+ Record payment** in View All Invoices): amount, date, mode (**Cash, UPI, Bank transfer, Cheque, Card, Other**), reference number and note. Several part payments per invoice; each can be deleted. The last mode used is offered next time. Payments are kept in `payments.csv`.
+- An invoice saved as Paid by an older version counts as paid on its date.
+- **Due date** per invoice: **Due in N days** shortly before it, **Overdue · N days** after it.
+- **Customer statement** (from **Statement** in Customer Details or in the Receivables report): every invoice, payment, credit note and refund for one customer with a running balance, for a chosen period (this month, last month, this quarter, this or last financial year, all time, custom). Opening balance, invoiced, received, credit notes and balance due at the top. **Download PDF** and **Share PDF** (on a phone the PDF is shared directly; on a computer it is downloaded and WhatsApp opens with a message to the customer's number).
+- **Receivables** report: total owed, overdue, due in 7 days, an ageing chart (not yet due, 1–30, 31–60, 61–90, over 90 days late) and who owes the most.
+
+---
+
+## 13. Credit notes and cancelled invoices
+
+- A **credit note** (`CN/26-27/001`, its own series) is issued against a saved invoice: **goods returned**, **rate difference / discount after sale**, or **other adjustment**, with a reason. It lists the invoice's items with what can still be credited.
+- **Goods returned** go back into stock.
+- If the invoice was already paid, the money is either **refunded** (date, mode, reference) or **kept as the customer's credit**. The credit is offered on the customer's next invoice (**Use it on this invoice**, ticked by default) and can also be used as the payment mode **Customer credit**.
+- Credit notes are taken off sales, GST and profit in every report, appear in the customer statement and have a PDF like an invoice.
+- **Cancel invoice**: an invoice that should not have been issued is kept with a **Cancelled** stamp (never deleted, so the number series has no gap); its stock comes back and it is left out of sales. **Restore invoice** brings it back.
+- Saving over a saved invoice asks first and offers **Make a credit note instead**. An invoice that has credit notes cannot be changed or cancelled (make another credit note instead), and the number of a cancelled invoice or a credit note cannot be reused.
+
+---
+
+## 14. Purchases, suppliers, challans and returns
+
+**Suppliers** (`suppliers.csv`): name, GSTIN (checked), phone, email, address, state. Add, edit, delete (blocked while the supplier has bills or challans), CSV import with a template. Summary cards: suppliers, total purchases, you owe, top supplier.
+
+**Purchase Bills page**, with cards for total purchases, this month, **GST paid (ITC)** and **You Owe** (click to filter), and three tabs:
+- **Bills**: bill no., supplier, date and due date, GST, total, payment status, balance. Search (also by item), supplier and status filters.
+  - **+ Bill (billed now)**: goods that came with the supplier's bill. Lines with item, HSN, quantity, rate before GST and GST; CGST+SGST or IGST from the supplier's state. Saving adds the quantities to stock (only for items in Item Details) and can update the purchase price. Paid / Part paid / Not paid when it is entered.
+  - A line whose item is not in Item Details offers **+ Add as a new item** (the item drawer opens with the line filled in); **Edit item** on a linked line.
+  - **+ Pay** records payments to the supplier; **Return** records goods sent back (debit note).
+  - Editing a bill moves stock by the difference; a change that would take stock below zero is refused.
+- **Not billed (challans)**: deliveries waiting for a final bill (a Not billed / Billed / All filter shows the others).
+- **Items bought**: each item per supplier with times bought, total quantity, last rate and date.
+
+**Challans** (`supplies.csv`), for a supplier who delivers several times and bills at month end:
+- **+ Challan (bill later)**: challan no., date, items with rates. Stock goes up at once. An advance can be paid when it comes or later (**+ Pay in advance**).
+- **Supplier drawer** (click a supplier's name anywhere on the page): cards (not billed yet, paid in advance, you owe, last supply), final bills, and one section per challan with its items (the newest unbilled one open, billed ones closed). Unbilled challans are ticked.
+- **Make final bill**: one bill from the ticked challans; the same item at the same rate is added up. Quantities are locked (they come from the challans), rates and GST can be checked against the supplier's bill, and extra lines (transport) can be added; an extra line is marked "not on any challan, so stock is not added". The final bill does not add stock again. Advances on the challans count as paid. Deleting the final bill makes its challans unbilled again.
+- The challan no. and bill no. are filled in with the next number of that supplier's series (BE/C-152 → BE/C-153, BE/3290 → BE/3291; CH-001 / BILL-001 for the first) and can be typed over. The same number twice for one supplier is refused.
+- **Send to the supplier (PDF)**: a **challan summary** of the ticked challans (each with its items, then all items together, total, advance, still to pay) and a **statement of account** (bills, challans not billed yet, payments, debit notes and the balance you owe, for a chosen period). Download or share like the customer statement.
+
+**Debit notes** (goods returned to a supplier, `DN/26-27/001`), kept with the bill:
+- The bill's lines with how many can still go back; date and reason (damaged, wrong item, more than ordered, quality, expired, other).
+- Saving takes the quantities off stock, lowers what you owe on the bill and lowers the GST credit.
+- If more was paid than the goods kept: **they gave the money back** (date, mode, reference), **take it off another unpaid bill** of the same supplier, or **not yet** (the bill shows "Supplier owes you").
+- Each debit note has a PDF for the supplier. Deleting one puts the stock back and removes its refund or moved amount. A bill with debit notes cannot be deleted, or edited below the quantity returned.
+
+---
+
+## 15. Expenses
+
+- Running costs that are not stock for sale, in `expenses.csv`: date, category (Rent, Electricity, Salaries & wages, Transport & delivery, Phone & internet, Repairs & maintenance and more, or your own), amount paid, paid to, mode and reference, note.
+- **GST bill**: tick it and choose the rate; the app works out the GST inside the amount (CGST+SGST or IGST from the supplier's GSTIN). With the supplier's GSTIN the GST counts as credit (ITC); without it, it is part of the cost.
+- Cards: this month (compared with last month), this financial year, GST credit, biggest category this month. A strip of categories with their totals (click one to filter), period filter, search, sorting, a total row.
+
+---
+
+## 16. Reports
+
+- **Period** for every report except Receivables: all time, this month, last month, this quarter, this financial year, custom.
+- **Sales**: by customer, item or month, a monthly or yearly revenue chart, top 5 customers and items.
+- **Profit & loss**: sales before GST − cost of the goods sold (quantity sold × purchase price) − expenses by category = net profit, with a "where the money went" chart. Stock is a cost when it is sold, not when it is bought; the note shows what was bought in the period and warns about items without a purchase price.
+- **GST to pay**: GST collected on sales (after credit notes) − GST credit on purchase bills (less debit notes) and on expenses, by month, and for the whole period by CGST, SGST and IGST. A minus figure is credit carried forward. Bills from suppliers without a GSTIN are shown as GST you cannot claim.
+- **GST by rate**, **Profit by item**, **Day book**, **Party-wise** (click a customer for their invoices) and **Receivables** (section 12).
+- Every report downloads as **CSV**, **Excel** or **PDF**.
+
+---
+
+## 17. Business & Invoice Setup
 
 - **First-time setup wizard** (Seller, Bank & UPI, Signature, Terms) when the app is opened with no data.
 - **Seller Info**: business name, GSTIN (validated), address, mobile, email, state, logo upload. Multiple seller profiles with *Use / Edit / Delete*, CSV import and template, stored in `seller.csv`. The "Show CSV import" button is in the top right of the "Add a seller profile" card.
@@ -210,7 +285,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 ---
 
-## 13. Languages (English and Hindi)
+## 18. Languages (English and Hindi)
 
 - **English** is the default; **Hindi (हिन्दी)** is available from the **Language** box in the header.
 - One setting changes both the **app screens** (menus, buttons, tables, forms, placeholders, messages) and the **printed invoice or quotation** (labels, dates, state names, and the amount in words, for example "नौ सौ सत्तानवे रुपये और पचास पैसे केवल।").
@@ -220,9 +295,9 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 ---
 
-## 14. Backup and Restore
+## 19. Backup and Restore
 
-- **Download backup (ZIP)**: one ZIP with all six CSV files, the picture files (`images/`) and the template and numbering settings; file name like `invoice-backup-2026-11-14-1822.zip`. Works offline.
+- **Download backup (ZIP)**: one ZIP with all the CSV files (including payments, suppliers, purchases, challans and expenses), the picture files (`images/`) and the template and numbering settings; file name like `invoice-backup-2026-11-14-1822.zip`. Works offline.
 - **Restore from a backup**: validates every file first (nothing is changed if any is invalid), asks for confirmation, then:
   - checks that every file can be written and remembers exactly what each holds now;
   - downloads a **safety copy** of the current data;
@@ -237,7 +312,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 ---
 
-## 15. Pictures and settings in the database folder
+## 20. Pictures and settings in the database folder
 
 - **Pictures stored once**: logo and signature are saved as files in `csv/images/<fingerprint>.<png|jpg|…>`. `invoices.csv` and `seller.csv` keep only a short reference (`asset:…`), so the file size stays small (in a test, 5 invoices went from 820 KB to 8 KB). An older invoice still prints the logo it was made with. The browser's copy of your current invoice keeps real pictures, so it does not depend on the folder.
 - **One-time clean-up** of an existing database when it is first connected (or when an older backup is restored), with safety copies and a message about the sizes.
@@ -246,7 +321,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 ---
 
-## 16. Data and security notes
+## 21. Data and security notes
 
 - All data stays on the user's computer; nothing is sent to any server by the app.
 - CSV files are the only database, so regular backups are important.
@@ -256,7 +331,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 ---
 
-## 17. Known limits and open items
+## 22. Known limits and open items
 
 Fixed since the first test report: negative totals and the Hindi crash (discounts are limited and amount in words handles any value), the UTC date problem (the app uses the Indian date), the storage-full warning and logo size limit, large invoice files (pictures stored once), logo/signature injection, backup restore rollback, restore settings warning, backup date lost with browser data, and offline backup. See `TEST-REPORT.md` for the full list.
 
@@ -266,7 +341,10 @@ Still open (from the test report):
 - Exported CSV cells that start with `=`, `+`, `-` or `@` are written as they are (formula risk in Excel).
 - A quotation made while auto-numbering is off keeps an invoice-style number; a prefix of `QTN` would clash with the quotation series.
 - A blank ₹0 invoice can be saved; the "Page 1 / 1" footer is fixed text; the Minimal template prints on 2 pages where others print on 1 for a few items.
-- CSV import silently corrects some values (invalid GST becomes 18, unknown unit becomes Nos).
 - Very large catalogues (thousands of items) make the invoice sheet heavy.
 - Some long messages and pop-up dialogs stay in English when the language is Hindi.
 - Needs a Chromium browser (Chrome or Edge) for folder access; no user login or multi-user access; one browser profile and one CSV folder per business.
+- Expenses are recorded as paid; there is no list of unpaid bills for expenses.
+- When a debit note is left as "supplier owes you", a later refund is recorded by deleting the debit note and saving it again with "they gave the money back".
+- Profit & loss uses today's purchase price from Item Details for the cost of goods sold, not the price on the day each item was bought.
+- GST to pay is a guide for the GST return, not a filed return: it does not apply the IGST-first order of using credit, reverse charge or other adjustments.

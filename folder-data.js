@@ -165,10 +165,13 @@ async function externalizeInvoiceRecords(records) {
 }
 
 async function externalizeSellerProfiles(profiles) {
-  if (!csvDirectoryHandle || !profiles.some(profile => isImageData(profile.logo))) return profiles;
+  if (!csvDirectoryHandle || !profiles.some(profile => isImageData(profile.logo) || isImageData(profile.sig))) return profiles;
   const result = [];
   for (const profile of profiles) {
-    result.push(isImageData(profile.logo) ? { ...profile, logo: (await storeImageAsset(profile.logo)) || profile.logo } : profile);
+    const out = { ...profile };
+    if (isImageData(profile.logo)) out.logo = (await storeImageAsset(profile.logo)) || profile.logo;
+    if (isImageData(profile.sig)) out.sig = (await storeImageAsset(profile.sig)) || profile.sig;
+    result.push(out);
   }
   return result;
 }
@@ -180,7 +183,8 @@ function inlineStateImages(state) {
   return { ...state, seller: { ...state.seller, logo: isImageRef(logo) ? (imageCache.get(logo) || logo) : logo }, sign: { ...state.sign, sig: isImageRef(sig) ? (imageCache.get(sig) || sig) : sig } };
 }
 function inlineProfileImages(profiles) {
-  return Array.isArray(profiles) ? profiles.map(profile => (isImageRef(profile?.logo) && imageCache.has(profile.logo) ? { ...profile, logo: imageCache.get(profile.logo) } : profile)) : profiles;
+  const inline = value => (isImageRef(value) && imageCache.has(value) ? imageCache.get(value) : value);
+  return Array.isArray(profiles) ? profiles.map(profile => (profile ? { ...profile, logo: inline(profile.logo), sig: inline(profile.sig) } : profile)) : profiles;
 }
 // Two picture values count as the same when they show the same picture, whether stored inline or as a reference.
 const sameImage = (first, second) => imageSrc(first) === imageSrc(second);
@@ -205,7 +209,7 @@ async function saveSafetyCopyOnce(csvName, copyName) {
 async function migrateImagesToFolder() {
   if (!csvDirectoryHandle || !invoiceCsvHandle) return null;
   const invoiceNeeds = archivedInvoices.some(record => hasInlineImages(record.snapshot));
-  const sellerNeeds = sellerProfiles.some(profile => isImageData(profile.logo));
+  const sellerNeeds = sellerProfiles.some(profile => isImageData(profile.logo) || isImageData(profile.sig));
   if (!invoiceNeeds && !sellerNeeds) return null;
   const sizeBefore = { invoices: await folderTextSize('invoices.csv'), seller: await folderTextSize('seller.csv') };
   if (invoiceNeeds) await saveSafetyCopyOnce('invoices.csv', 'invoices.before-image-cleanup.csv');

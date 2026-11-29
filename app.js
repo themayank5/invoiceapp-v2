@@ -56,10 +56,10 @@ function validateGstin(value) {
   const holderType = PAN_HOLDER_TYPES[pan[3]] || '';
   const info = { gstin, stateCode, stateName, pan, holderType };
   if (gstinCheckChar(gstin) !== gstin[14]) {
-    return { status: 'warn', ...info, message: 'The check character does not match, so a character may be mistyped. Compare it with the GST portal.' };
+    return { status: 'warn', kind: 'typo', ...info, message: 'The last (check) character does not match the rest, so a character may be mistyped. Use Verify to look it up on the GST portal.' };
   }
   if (!holderType) {
-    return { status: 'warn', ...info, message: `The PAN inside this GSTIN has an unusual type letter “${pan[3]}”. Double-check it.` };
+    return { status: 'warn', kind: 'pan', ...info, message: `The PAN inside this GSTIN has an unusual type letter “${pan[3]}”. Use Verify to look it up on the GST portal.` };
   }
   return { status: 'ok', ...info, message: `Looks valid · ${stateName} · PAN ${pan} · ${holderType}` };
 }
@@ -77,7 +77,8 @@ function gstinHintHTML(value) {
 function gstinBadgeHTML(value) {
   const result = validateGstin(value);
   if (result.status === 'error') return ` <span class="badge text-bg-danger" title="${esc(result.message)}">Invalid</span>`;
-  if (result.status === 'warn') return ` <span class="badge text-bg-warning" title="${esc(result.message)}">Check</span>`;
+  // Plain words ("May be wrong"; the hover text gives the exact reason), and a Verify button (copies the GSTIN, opens the GST portal's taxpayer search)
+  if (result.status === 'warn') return ` <span class="badge text-bg-warning" title="${esc(result.message)}">May be wrong</span> <button type="button" class="gstin-verify-link" data-gst-verify="${esc(result.gstin)}" title="Copies the GSTIN and opens the GST portal's Search Taxpayer page">Verify ↗</button>`;
   return '';
 }
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
@@ -305,17 +306,86 @@ function csvSafeText(value) {
 const csvUnguard = text => (/^'+[=+\-@\t\r]/.test(text) ? text.slice(1) : text);
 
 // Checks for business and payment details. Each returns a message, or '' when the value is fine or empty.
+// Phone: an Indian number is 10 digits (a +91 / 91 country code or a leading 0 may be added); a number with another
+// country code (+44 …) has 8 to 15 digits. Spaces, - and brackets are allowed for readability.
 const phoneProblem = value => {
   const text = String(value || '').trim();
   if (!text) return '';
-  if (!/^\+?[\d\s()-]+$/.test(text)) return 'The phone number can only have digits, spaces, + and -.';
-  const digits = text.replace(/\D/g, '');
-  return digits.length >= 10 && digits.length <= 13 ? '' : 'Enter a full phone number (10 digits, or with the country code).';
+  if (!/^\+?[\d\s().-]+$/.test(text) || (text.match(/\+/g) || []).length > 1) return 'The phone number can only have digits, spaces, + and -.';
+  let digits = text.replace(/\D/g, '');
+  if (text.startsWith('+') && !digits.startsWith('91')) {
+    return digits.length >= 8 && digits.length <= 15 ? '' : 'An international number needs 8 to 15 digits after the +.';
+  }
+  if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+  if (!/^[1-9]\d{9}$/.test(digits)) return 'Enter a 10-digit phone number. You can add +91 or a leading 0.';
+  if (/^(\d)\1{9}$/.test(digits)) return 'This phone number does not look real (all the digits are the same).';
+  return '';
 };
+// Email: name@domain.tld, no spaces, no double dots, a real-looking ending.
 const emailProblem = value => {
   const text = String(value || '').trim();
-  return !text || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(text) ? '' : 'Enter a valid email address, for example name@example.com.';
+  if (!text) return '';
+  const ok = text.length <= 254 && !text.includes('..')
+    && /^[A-Za-z0-9](?:[A-Za-z0-9._%+'-]{0,62}[A-Za-z0-9_%+'-])?@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.[A-Za-z]{2,24}$/.test(text);
+  return ok ? '' : 'Enter a valid email address, for example name@example.com.';
 };
+
+// The phone and email boxes in a form: the first wrong one is marked and focused, and its message returned
+// ('' when all are fine). Boxes that are hidden (for example shipping, when it is the same as billing) are skipped.
+function formContactProblem(form, fields) {
+  for (const [name, kind, label] of fields) {
+    for (const input of form.querySelectorAll(`[name="${name}"]`)) {
+      if (input.closest('[hidden]')) continue;
+      const problem = (kind === 'email' ? emailProblem : phoneProblem)(input.value);
+      if (problem) {
+        markContactField(input, problem);
+        input.focus();
+        return `${label}: ${problem}`;
+      }
+    }
+  }
+  return '';
+}
+
+// Live hint under a phone or email box: shown when leaving a wrong box, gone as soon as it is right.
+const CONTACT_INPUT = 'input[type="tel"], input[inputmode="email"], input[inputmode="tel"], input[name="mobile"], input[name="phone"], input[data-p$=".mobile"], input[data-p$=".phone"], input[data-p$="Phone"], input[data-p$=".email"], input[data-p$="Email"], input[data-ob="seller.mobile"], input[data-ob="seller.email"]';
+const contactKind = input => (/mail/i.test(`${input.type} ${input.inputMode || ''} ${input.name || ''} ${input.dataset.p || ''} ${input.dataset.ob || ''}`) ? 'email' : 'phone');
+function markContactField(input, problem) {
+  input.classList.toggle('is-invalid', Boolean(problem));
+  const roomy = input.closest('label.customer-drawer-field, .mb-3, .onboard-field, label.customer-field');
+  let note = input.nextElementSibling?.classList?.contains('contact-feedback') ? input.nextElementSibling : null;
+  if (problem && roomy) {
+    if (!note) { note = document.createElement('div'); note.className = 'contact-feedback'; note.setAttribute('role', 'alert'); input.after(note); }
+    note.textContent = problem;
+  } else if (note) note.remove();
+  if (!roomy) input.title = problem || '';
+}
+// Phone boxes take only digits, spaces, - ( ) and one + at the start: anything else typed or pasted is dropped at once.
+document.addEventListener('input', e => {
+  const input = e.target;
+  if (!input?.matches?.(CONTACT_INPUT) || contactKind(input) !== 'phone') return;
+  const before = input.value;
+  let clean = before.replace(/[^\d\s()+-]/g, '');
+  clean = clean.replace(/(?!^)\+/g, '').replace(/^\s+/, '').replace(/\s{2,}/g, ' ');   // + only as the first character; no double spaces
+  if (clean === before) return;
+  const caret = input.selectionStart ?? clean.length;
+  const removedBeforeCaret = before.slice(0, caret).length - before.slice(0, caret).replace(/[^\d\s()+-]/g, '').replace(/(?!^)\+/g, '').length;
+  input.value = clean;
+  try { input.setSelectionRange(caret - removedBeforeCaret, caret - removedBeforeCaret); } catch { /* some boxes do not allow it */ }
+}, true);   // first, so every other handler (saving the value) sees the cleaned text
+
+document.addEventListener('focusout', e => {
+  const input = e.target;
+  if (!input?.matches?.(CONTACT_INPUT)) return;
+  markContactField(input, (contactKind(input) === 'email' ? emailProblem : phoneProblem)(input.value));
+});
+document.addEventListener('input', e => {
+  const input = e.target;
+  if (!input?.matches?.(CONTACT_INPUT) || !input.classList.contains('is-invalid')) return;
+  const problem = (contactKind(input) === 'email' ? emailProblem : phoneProblem)(input.value);
+  if (!problem) markContactField(input, '');
+});
 const accountProblem = value => {
   const text = String(value || '').replace(/\s/g, '');
   return !text || /^\d{9,18}$/.test(text) ? '' : 'The account number should be 9 to 18 digits, with no letters.';
@@ -346,6 +416,9 @@ function blankInvoice() {
 
 let hasSavedInvoice = false;
 let S = load();
+// A ₹ discount is always taken off before GST (the "On final amount" choice was removed). The invoice being worked on
+// switches to that; saved invoices keep what they were saved with.
+if (S.discount?.basis === 'final') S.discount.basis = 'taxable';
 if (!S.meta.pos) S.meta.pos = placeOfSupplyFor(S.customer);
 S.lang = uiLang;   // the invoice being made uses the language the app is set to
 let printing = false;
@@ -357,6 +430,8 @@ let customerCsvHandle = null;
 let invoiceCsvHandle = null;
 let archivedInvoices = [];
 let archiveSearch = '';
+let archivePayFilter = 'all';   // Saved invoices: all | paid | part | notpaid | due (not paid or part paid)
+const ARCHIVE_PAY_FILTERS = [['all', 'All statuses'], ['paid', 'Paid'], ['part', 'Part paid'], ['notpaid', 'Not paid'], ['due', 'Not paid or part paid'], ['overdue', 'Overdue'], ['cancelled', 'Cancelled']];
 let archiveTab = 'saved';
 
 /* ---------- invoice numbering by financial year ----------
@@ -432,7 +507,7 @@ function noteInvoiceNumberUsed(no) {
   if (ignoredAt !== -1) { numbering.ignored.splice(ignoredAt, 1); saveNumbering(); }
   const parsed = parseFinancialYearNumber(no);
   if (!parsed) return;
-  const counterKey = parsed.prefix.toUpperCase() === QUOTE_PREFIX ? `Q:${parsed.fy}` : parsed.fy;
+  const counterKey = parsed.prefix.toUpperCase() === QUOTE_PREFIX ? `Q:${parsed.fy}` : parsed.prefix.toUpperCase() === CN_PREFIX ? `C:${parsed.fy}` : parsed.fy;
   if (parsed.seq <= (Number(numbering.counters[counterKey]) || 0)) return;
   numbering.counters[counterKey] = parsed.seq;
   saveNumbering();
@@ -478,9 +553,11 @@ async function buildBackupZip() {
   const texts = await readCsvTexts();
   const zip = new JSZip();
   for (const kind of CSV_FILES) zip.file(`csv/${kind}.csv`, texts[kind]);
+  if (paymentsHandle) zip.file(`csv/${PAYMENTS_FILE}`, await (await paymentsHandle.getFile()).text());
+  await addPurchaseFilesToZip(zip);   // suppliers.csv, purchases.csv
   zip.file('app-settings.json', JSON.stringify({ app: 'invoice-app', createdAt: new Date().toISOString(), templates: templateSettings, numbering }, null, 2));
   (await readImageFiles()).forEach(image => zip.file(`images/${image.name}`, image.bytes));   // the logo and signature files saved in csv/images
-  zip.file('README.txt', 'Backup of your invoice data.\r\nUse Backup & Restore in the app to restore this ZIP.\r\nThe csv folder holds customers, items, seller, bank, terms and invoices.\r\n');
+  zip.file('README.txt', 'Backup of your invoice data.\r\nUse Backup & Restore in the app to restore this ZIP.\r\nThe csv folder holds customers, items, seller, bank, terms, invoices and payments.\r\n');
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
 }
 
@@ -693,6 +770,18 @@ async function restoreFromBackup(file) {
     return;
   }
 
+  // Payments received (payments.csv), when the backup has them. Not part of the all-or-nothing check above:
+  // an older backup has no payments file, and then the current payments are kept.
+  const paymentsEntry = zip.file(/(^|\/)payments\.csv$/i)[0];
+  if (paymentsEntry && paymentsHandle) {
+    try {
+      const paymentsText = await paymentsEntry.async('string');
+      parsePaymentsCsv(paymentsText);   // must be readable
+      await writeFileBytes(paymentsHandle, paymentsText.startsWith('\uFEFF') ? paymentsText : `\uFEFF${paymentsText}`);
+    } catch (error) { console.warn('The payments in the backup could not be restored.', error); }
+  }
+  await restorePurchaseFilesFromZip(zip);   // suppliers and purchase bills, when the backup has them
+
   // 3. Everything is written. Now the settings.
   try {
     if (restoreTemplates) {
@@ -728,6 +817,8 @@ async function reloadDataFromCsvHandles() {
   await connectItemCsv(itemCsvHandle, false);
   for (const kind of ['seller', 'bank', 'terms']) await connectProfileCsv(kind, profileCsvHandles[kind], false);
   await connectInvoiceCsv(invoiceCsvHandle);
+  await reloadPayments();
+  await reloadPurchaseFiles();
   refreshCsvConnectionStatus();
 }
 
@@ -845,6 +936,8 @@ function displayInvoiceNo(record) {
   return record.status === 'draft' ? '<span class="badge text-bg-warning">Draft</span>' : esc(record.invoiceNo);
 }
 function invoiceLabel(record) {
+  if (record.status === 'cancelled') return `Cancelled invoice ${record.invoiceNo}`;
+  if (record.status === 'creditnote') return `Credit note ${record.invoiceNo}`;
   const quote = record.status === 'quotation' || record.snapshot?.docType === 'quotation';
   if (record.status === 'draft') return `Draft ${quote ? 'quotation' : 'invoice'}`;
   return `${quote ? 'Quotation' : 'Invoice'} ${record.invoiceNo}`;
@@ -1153,12 +1246,14 @@ function profileCurrent(kind) {
 }
 
 function applyProfile(kind, profile) {
+  if (!profile) return;   // nothing to apply (for example an empty list)
   if (kind === 'seller') {
-    const previousName = S.seller.name;
     const previousState = S.seller.state;
-    S.seller = structuredClone(profile);
+    const { sig, signName, ...seller } = structuredClone(profile);
+    S.seller = seller;
     if (!S.meta.pos || S.meta.pos === previousState) S.meta.pos = placeOfSupplyFor(S.customer);
-    if (!S.sign.companyName || S.sign.companyName === previousName) S.sign.companyName = profile.name;
+    // each seller has its own signature: choosing the seller puts its signature (or none) on the invoice
+    S.sign = { ...S.sign, sig: sig || null, companyName: signName || profile.name };
   }
   else if (kind === 'bank') S.bank = structuredClone({
     bank: profile.bank, acc: profile.acc, ifsc: profile.ifsc, branch: profile.branch,
@@ -1185,7 +1280,8 @@ function activeProfileIndex(kind) {
 function profileFields(kind) {
   if (kind === 'seller') return [
     ['name', 'Business name', 'text', true], ['gstin', 'GSTIN', 'text'], ['addr', 'Address', 'text', true],
-    ['mobile', 'Mobile', 'tel'], ['email', 'Email', 'email'], ['state', 'Seller state', 'state'], ['logo', 'Logo image', 'file']
+    ['mobile', 'Mobile', 'tel'], ['email', 'Email', 'email'], ['state', 'Seller state', 'state'], ['logo', 'Logo image', 'file'],
+    ['sig', 'Signature image', 'file'], ['signName', 'Name shown below signature', 'text']
   ];
   if (kind === 'bank') return [
     ['bank', 'Bank name', 'text', true], ['acc', 'Account number', 'text'],
@@ -1199,7 +1295,9 @@ function normalizeProfile(kind, values) {
     name: String(values.name || '').trim(), gstin: String(values.gstin || '').trim(),
     addr: String(values.addr || '').trim(), mobile: String(values.mobile || '').trim(),
     email: String(values.email || '').trim(), state: normalizeSellerState(values.state),
-    logo: String(values.logo || '').trim() || null
+    logo: String(values.logo || '').trim() || null,
+    sig: String(values.sig || '').trim() || null,             // this seller's signature image
+    signName: String(values.signName || '').trim()            // name shown below it (empty: the business name)
   };
   if (kind === 'bank') return {
     bank: String(values.bank || '').trim(),
@@ -1468,7 +1566,7 @@ function save() {
         customerName: row[indexes.customerName],
         total,
         invoiceDate: row[indexes.invoiceDate],
-        status: statusIndex >= 0 ? (['draft', 'quotation'].includes(String(row[statusIndex] || '').trim().toLowerCase()) ? String(row[statusIndex]).trim().toLowerCase() : 'saved') : 'saved',
+        status: statusIndex >= 0 ? (['draft', 'quotation', 'creditnote', 'cancelled'].includes(String(row[statusIndex] || '').trim().toLowerCase()) ? String(row[statusIndex]).trim().toLowerCase() : 'saved') : 'saved',
         snapshot
       };
     });
@@ -1482,7 +1580,7 @@ function save() {
       record.customerName,
       Number(record.total).toFixed(2),
       record.invoiceDate,
-      ['draft', 'quotation'].includes(record.status) ? record.status : 'saved',
+      ['draft', 'quotation', 'creditnote', 'cancelled'].includes(record.status) ? record.status : 'saved',
       JSON.stringify(record.snapshot)
     ]);
     return `\uFEFF${headers.join(',')}\r\n${rows.map(row => row.map(quote).join(',')).join('\r\n')}${rows.length ? '\r\n' : ''}`;
@@ -1526,13 +1624,14 @@ function save() {
       gstin: findColumn('gstin'),
       priceList: findColumn('pricelist', 'pricetype', 'customertype'),
       contacts: findColumn('contacts', 'extracontacts', 'othercontacts'),
-      shippingAddresses: findColumn('shippingaddresses', 'shipto', 'deliveryaddresses'),
+      shippingAddresses: findColumn('shippingaddresses', 'shippingaddress', 'shipto', 'deliveryaddresses', 'deliveryaddress'),
       active: findColumn('active', 'status')
     };
 
-    if (columns.name < 0) throw new Error('A "name" column is required.');
-    if (columns.address < 0) throw new Error('An "address" or "billing address" column is required.');
-    if (rows.length < 2) return { customers: [], invalidRows: 0 };
+    if (columns.name < 0) throw new Error('A "Customer name" column is required.');
+    if (columns.address < 0) throw new Error('A "Billing address" column is required.');
+    const notes = { examples: 0, noAddress: 0, phone: 0, email: 0 };
+    if (rows.length < 2) return { customers: [], invalidRows: 0, notes };
 
     const customers = [];
     let invalidRows = 0;
@@ -1541,12 +1640,19 @@ function save() {
         invalidRows++;
         return;
       }
+      if (!values.some(v => String(v).trim())) return;   // an empty line
       const value = key => columns[key] < 0 ? '' : String(values[columns[key]] || '').trim();
       const name = value('name');
+      if (/^example\b/i.test(name)) { notes.examples++; return; }   // the sample row in the downloaded template
       if (!name) {
         invalidRows++;
         return;
       }
+      if (!value('address')) { notes.noAddress++; invalidRows++; return; }   // the Add drawer needs an address too
+      if (value('phone') && phoneProblem(value('phone'))) notes.phone++;
+      if (value('email') && emailProblem(value('email'))) notes.email++;
+      const shipText = value('shippingAddresses');
+      const shipList = /^\s*\[/.test(shipText) ? shipText : (shipText ? [{ label: 'Shipping address', address: shipText }] : []);   // a plain address, or the list saved by the app
       customers.push({
         name,
         gstin: value('gstin'),
@@ -1555,7 +1661,7 @@ function save() {
         billing: value('address'),
         priceList: normalizePriceList(value('priceList')),
         contacts: normalizeContacts(value('contacts')),
-        shippingAddresses: normalizeShipAddresses(value('shippingAddresses')),
+        shippingAddresses: normalizeShipAddresses(shipList),
         active: !/^(false|no|0|inactive)$/i.test(value('active')),
         shipSame: true,
         shipping: '',
@@ -1563,8 +1669,9 @@ function save() {
         shippingEmail: ''
       });
     });
-    if (!customers.length) throw new Error('No valid customer rows were found. Each row needs a customer name.');
-    return { customers, invalidRows };
+    if (!customers.length && notes.examples && !invalidRows) throw new Error('The file only has the example row. Add your customers below it (or replace it), then import again.');
+    if (!customers.length) throw new Error('No valid customer rows were found. Each row needs a customer name and a billing address.');
+    return { customers, invalidRows, notes };
   }
 
   function directoryPaginationHTML(kind, total) {
@@ -1589,7 +1696,7 @@ function save() {
             ${directoryPageSizes.map(size => `<option value="${size}" ${size === state.pageSize ? 'selected' : ''}>${size}</option>`).join('')}
           </select>
         </label>
-        <nav aria-label="${kind === 'customer' ? 'Customer' : kind === 'item' ? 'Item' : kind === 'invoice' ? 'Invoice' : kind === 'seller' ? 'Seller profile' : kind === 'bank' ? 'Bank profile' : 'Terms'} table pages">
+        <nav aria-label="${kind === 'customer' ? 'Customer' : kind === 'item' ? 'Item' : kind === 'invoice' ? 'Invoice' : kind === 'seller' ? 'Seller profile' : kind === 'bank' ? 'Bank profile' : kind === 'suppliers' ? 'Supplier' : kind === 'purchases' ? 'Purchase bill' : 'Terms'} table pages">
           <ul class="pagination pagination-sm mb-0">
             <li class="page-item ${state.page === 1 ? 'disabled' : ''}">
               <button class="page-link" type="button" data-directory-page="${kind}:${state.page - 1}" ${state.page === 1 ? 'disabled' : ''} aria-label="Previous page">‹</button>
@@ -1609,26 +1716,36 @@ function save() {
       <div class="kpi-grid" id="customerKpis">${customerKpisHTML()}</div>
       <div class="customer-import-controls">
         <div class="customer-import-heading">
-          <div><strong>Import customers from another CSV</strong><div class="form-text">Imported rows are added to the connected database. Required: name and address. Optional: phone, email, gstin. Duplicate customers are skipped.</div></div>
+          <div><strong>Import customers from another CSV</strong><div class="form-text">Easiest: download the template. It has the same fields as this form and one example row (it is not imported). Required: Customer name, Billing address. Optional: GSTIN, Phone, Email, Shipping address, Price list (Retail or Wholesale), Active (yes/no). Customers already in the list are skipped.</div></div>
           <button class="btn btn-sm btn-outline-secondary" type="button" data-customer-template>Download CSV template</button>
         </div>
-        <label class="visually-hidden" for="customerCsvFile">Choose a CSV file</label>
-        <input class="form-control" type="file" id="customerCsvFile" accept=".csv,text/csv" title="Choose a customer CSV file to import">
+        <label class="upload-drop" for="customerCsvFile"><input type="file" class="upload-input" id="customerCsvFile" accept=".csv,text/csv" title="Choose a customer CSV file to import">${UPLOAD_ICON}<strong>Choose a CSV file</strong><span>or drop it here</span></label>
       </div>
       <div class="customer-import-status" id="customerImportStatus" role="status" aria-live="polite"></div>
-      <form id="customerAddForm" class="customer-add-form">
-        <div class="customer-directory-heading"><strong>Add a customer</strong></div>
-        <div class="customer-add-grid">
-          <label class="customer-field">Customer name<input class="form-control" name="name" required maxlength="200" autocomplete="organization" placeholder="Customer name"></label>
-          <label class="customer-field">Billing address<input class="form-control" name="address" required maxlength="500" autocomplete="street-address" placeholder="Billing address"></label>
-          <label class="customer-field">Phone<input class="form-control" name="phone" type="tel" maxlength="50" autocomplete="tel" placeholder="Phone number"></label>
-          <label class="customer-field">Email<input class="form-control" name="email" type="email" maxlength="254" autocomplete="email" placeholder="Email address"></label>
-          <label class="customer-field">GSTIN<input class="form-control" name="gstin" maxlength="30" placeholder="GSTIN (optional)"></label>
-          <label class="customer-field">Price list${priceListSelectHTML('retail')}</label>
-          <div class="customer-add-action"><button type="submit" class="btn btn-primary">Add Customer</button></div>
-          <label class="customer-field customer-field-ship">Shipping address<input class="form-control" name="shippingAddress" maxlength="500" autocomplete="off" placeholder="Optional – if different from billing"></label>
-        </div>
-      </form>
+      <div class="customer-drawer-backdrop no-print" id="customerAddDrawerBackdrop" data-add-drawer-close hidden></div>
+      <aside class="customer-drawer profile-drawer add-drawer no-print" id="customerAddDrawer" role="dialog" aria-modal="true" aria-labelledby="customerAddDrawerTitle" aria-hidden="true" inert>
+        <form id="customerAddForm" class="customer-drawer-form add-drawer-form">
+          <header class="customer-drawer-header">
+            <div><h2 id="customerAddDrawerTitle">Add a customer</h2><p>Saved to your customer list, ready to pick on any invoice.</p></div>
+            <button type="button" class="btn-close" data-add-drawer-close aria-label="Close"></button>
+          </header>
+          <div class="customer-drawer-body">
+            <div class="profile-drawer-grid">
+              <label class="customer-drawer-field" data-field="name">Customer name<input class="form-control" name="name" required maxlength="200" autocomplete="organization" placeholder="Enter customer name"></label>
+              <label class="customer-drawer-field" data-field="gstin">GSTIN<input class="form-control" name="gstin" maxlength="30" placeholder="Enter GSTIN (optional)"></label>
+              <label class="customer-drawer-field" data-field="phone">Phone<input class="form-control" name="phone" type="tel" maxlength="50" autocomplete="tel" placeholder="Enter phone number"></label>
+              <label class="customer-drawer-field" data-field="email">Email<input class="form-control" name="email" type="text" inputmode="email" maxlength="254" autocomplete="email" placeholder="Enter email address"></label>
+              <label class="customer-drawer-field profile-drawer-wide" data-field="billing">Billing address<input class="form-control" name="address" required maxlength="500" autocomplete="street-address" placeholder="Enter billing address"></label>
+              <label class="customer-drawer-field profile-drawer-wide" data-field="shipping">Shipping address<input class="form-control" name="shippingAddress" maxlength="500" autocomplete="off" placeholder="Optional – if different from billing"></label>
+              <label class="customer-drawer-field" data-field="priceList">Price list${priceListSelectHTML('retail')}</label>
+            </div>
+          </div>
+          <footer class="customer-drawer-footer">
+            <button type="button" class="btn btn-outline-secondary" data-add-drawer-close>Cancel</button>
+            <button type="submit" class="btn btn-primary">Add Customer</button>
+          </footer>
+        </form>
+      </aside>
       <div class="customer-directory-heading"><strong>Customer list</strong>
         <div class="customer-directory-tools">
           <select class="form-select form-select-sm customer-filter-select" id="customerFilterSelect" data-customer-filter-select aria-label="Filter customers">
@@ -1638,6 +1755,7 @@ function save() {
             <input class="form-control form-control-sm directory-search" type="search" data-directory-search="customer" value="${esc(directorySearch.customer)}" placeholder="Search customers…" aria-label="Search customers">
             <svg class="directory-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg>
           </div>
+          <button type="button" class="btn btn-primary btn-sm add-drawer-open" data-add-drawer-open="customerAddDrawer">+ Add customer</button>
         </div>
       </div>
       <div id="customerDirectoryResults">${customerDirectoryResultsHTML()}</div>`;
@@ -1658,8 +1776,11 @@ function save() {
       if (invoice.status !== 'saved') return;
       const key = String(invoice.customerName || '').trim().toLowerCase();
       if (!key) return;
-      const entry = stats.get(key) || { total: 0, count: 0, first: '', last: '' };
+      const entry = stats.get(key) || { total: 0, count: 0, first: '', last: '', owed: 0, overdue: 0 };
       const date = String(invoice.invoiceDate || '');
+      const pay = invoicePaymentState(invoice);
+      entry.owed = money2(entry.owed + pay.due);
+      if (invoiceDueInfo(invoice, pay).overdue) entry.overdue += 1;
       entry.total += +invoice.total || 0;
       entry.count += 1;
       if (date && (!entry.first || date < entry.first)) entry.first = date;
@@ -1676,7 +1797,7 @@ function save() {
     const cutoffIso = isoDate(cutoff);
     const [monthStart, monthEnd] = monthBounds(0);
     return importedCustomers.map((customer, index) => {
-      const s = stats.get(String(customer.name || '').trim().toLowerCase()) || { total: 0, count: 0, first: '', last: '' };
+      const s = stats.get(String(customer.name || '').trim().toLowerCase()) || { total: 0, count: 0, first: '', last: '', owed: 0, overdue: 0 };
       return {
         customer, index, ...s,
         active: Boolean(s.last) && s.last >= cutoffIso,
@@ -1737,6 +1858,7 @@ function save() {
     email: r => String(r.customer.email || '').toLowerCase(),
     gstin: r => String(r.customer.gstin || '').toLowerCase(),
     total: r => r.total,
+    owed: r => r.owed,
     count: r => r.count,
     last: r => r.last,
     status: r => (r.enabled ? 1 : 0)
@@ -1876,14 +1998,14 @@ function save() {
       <input class="form-control form-control-sm" name="contactName" maxlength="80" value="${esc(c.name || '')}" placeholder="Contact name" aria-label="Contact name">
       <input class="form-control form-control-sm" name="contactRole" maxlength="40" value="${esc(c.role || '')}" placeholder="Role (e.g. Accounts)" aria-label="Contact role">
       <input class="form-control form-control-sm" name="contactPhone" type="tel" maxlength="50" value="${esc(c.phone || '')}" placeholder="Phone" aria-label="Contact phone">
-      <input class="form-control form-control-sm" name="contactEmail" type="email" maxlength="254" value="${esc(c.email || '')}" placeholder="Email" aria-label="Contact email">
+      <input class="form-control form-control-sm" name="contactEmail" type="text" inputmode="email" maxlength="254" value="${esc(c.email || '')}" placeholder="Email" aria-label="Contact email">
       <button type="button" class="btn btn-sm btn-outline-danger rep-remove" data-rep-remove>Remove</button>
     </div>`;
   const shipRowHTML = (a = {}) => `<div class="rep-row" data-rep-row>
       <input class="form-control form-control-sm rep-wide" name="shipLabel" maxlength="60" value="${esc(a.label || '')}" placeholder="Label (e.g. Warehouse, Branch – Pune)" aria-label="Address label">
       <textarea class="form-control form-control-sm rep-wide" name="shipAddress" rows="2" maxlength="500" placeholder="Full shipping address" aria-label="Shipping address">${esc(a.address || '')}</textarea>
       <input class="form-control form-control-sm" name="shipPhone" type="tel" maxlength="50" value="${esc(a.phone || '')}" placeholder="Phone at this address" aria-label="Shipping phone">
-      <input class="form-control form-control-sm" name="shipEmail" type="email" maxlength="254" value="${esc(a.email || '')}" placeholder="Email at this address" aria-label="Shipping email">
+      <input class="form-control form-control-sm" name="shipEmail" type="text" inputmode="email" maxlength="254" value="${esc(a.email || '')}" placeholder="Email at this address" aria-label="Shipping email">
       <button type="button" class="btn btn-sm btn-outline-danger rep-remove" data-rep-remove>Remove</button>
     </div>`;
   const REP_KINDS = { contacts: contactRowHTML, ship: shipRowHTML };
@@ -1918,6 +2040,10 @@ function save() {
     const drafts = history.filter(({ invoice }) => invoice.status === 'draft').length;
     const total = saved.reduce((sum, { invoice }) => sum + (+invoice.total || 0), 0);
     const gstTotal = saved.reduce((sum, { invoice }) => sum + invoiceGstAmount(invoice), 0);
+    const payInfo = saved.map(({ invoice }) => ({ invoice, info: invoicePaymentState(invoice) }));
+    const owed = money2(payInfo.reduce((sum, { info }) => sum + info.due, 0));
+    const received = money2(payInfo.reduce((sum, { info }) => sum + info.paid, 0));
+    const overdue = payInfo.filter(({ invoice, info }) => invoiceDueInfo(invoice, info).overdue).length;
     const dates = saved.map(({ invoice }) => String(invoice.invoiceDate || '')).filter(Boolean).sort();
     const first = dates[0] || '', last = dates[dates.length - 1] || '';
 
@@ -1956,6 +2082,7 @@ function save() {
         <a class="btn btn-sm btn-success ${number ? '' : 'disabled'}" ${number ? `href="https://wa.me/${number}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>WhatsApp</a>
         <a class="btn btn-sm btn-outline-primary ${customer.phone ? '' : 'disabled'}" ${customer.phone ? `href="tel:${esc(String(customer.phone).replace(/[^\d+]/g, ''))}"` : 'aria-disabled="true"'}>Call</a>
         <a class="btn btn-sm btn-outline-primary ${customer.email ? '' : 'disabled'}" ${customer.email ? `href="mailto:${esc(customer.email)}"` : 'aria-disabled="true"'}>Email</a>
+        <button type="button" class="btn btn-sm btn-outline-success" data-customer-statement="${index}">Statement</button>
       </div>
       ${missing.length ? `<div class="alert alert-warning py-2 px-3 small mb-3"><ul class="mb-0 ps-3">${missing.map(note => `<li>${esc(note)}</li>`).join('')}</ul></div>` : ''}
 
@@ -1996,6 +2123,8 @@ function save() {
         ${card('Last invoice', last ? esc(dt(last)) : '—', last ? agoText(daysBetween(last)) : '')}
         ${card('GST collected', saved.length ? rs(gstTotal) : '—')}
         ${card('Drafts', String(drafts), drafts ? 'Not counted in totals' : '')}
+        ${card('Received', saved.length ? rs(received) : '—', saved.length ? `${Math.round(total ? received / total * 100 : 0)}% of billed` : '')}
+        ${card('Money owed', saved.length ? `<span class="${owed > 0 ? 'text-danger' : 'text-success'}">${rs(owed)}</span>` : '—', saved.length ? `${overdue ? `${overdue} overdue · ` : ''}<button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-customer-statement="${index}">View statement</button>` : '')}
       </div>
 
       <h3 class="item-detail-heading">Invoice history</h3>
@@ -2003,7 +2132,7 @@ function save() {
         ? `<table class="table table-sm item-detail-table"><thead><tr><th>Invoice</th><th>Date</th><th class="text-end">Amount</th><th>Status</th><th></th></tr></thead><tbody>${history.slice(0, 10).map(({ invoice, archiveIndex }) => `<tr>
             <td>${displayInvoiceNo(invoice)}</td><td>${invoice.invoiceDate ? esc(dt(invoice.invoiceDate)) : '—'}</td>
             <td class="text-end">${rs(invoice.total)}</td>
-            <td><span class="badge ${invoice.status === 'draft' ? 'text-bg-warning' : invoice.status === 'quotation' ? 'text-bg-info' : 'text-bg-success'}">${invoice.status === 'draft' ? 'Draft' : invoice.status === 'quotation' ? 'Quotation' : 'Saved'}</span></td>
+            <td><span class="badge ${invoice.status === 'draft' ? 'text-bg-warning' : invoice.status === 'quotation' ? 'text-bg-info' : invoice.status === 'creditnote' || invoice.status === 'cancelled' ? 'text-bg-secondary' : 'text-bg-success'}">${invoice.status === 'draft' ? 'Draft' : invoice.status === 'quotation' ? 'Quotation' : invoice.status === 'creditnote' ? 'Credit note' : invoice.status === 'cancelled' ? 'Cancelled' : 'Saved'}</span></td>
             <td class="text-end"><button type="button" class="btn btn-sm btn-outline-primary py-0" data-customer-invoice-view="${archiveIndex}">View</button></td></tr>`).join('')}</tbody></table>
           ${history.length > 10 ? `<p class="text-muted small">Showing the latest 10 of ${history.length} invoices.</p>` : ''}`
         : '<p class="text-muted small">No invoices for this customer yet.</p>'}
@@ -2089,15 +2218,16 @@ function save() {
     const pageRows = filtered.slice(startIndex, startIndex + pagination.pageSize);
     const allPageSelected = pageRows.length > 0 && pageRows.every(row => selectedCustomers.has(row.index));
     const list = filtered.length
-      ? pageRows.map(({ customer, index, total, count, last, enabled, noPhone, noGstin }) => {
+      ? pageRows.map(({ customer, index, total, count, last, enabled, noPhone, noGstin, owed, overdue }) => {
         return `<tr class="${enabled ? '' : 'item-inactive-row'} ${selectedCustomers.has(index) ? 'item-selected-row' : ''}">
           <th scope="row" class="item-select-cell directory-row-number"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-customer-select="${index}" ${selectedCustomers.has(index) ? 'checked' : ''} aria-label="Select ${esc(customer.name)}"><span>${index + 1}</span></div></th>
           <td><button type="button" class="item-name-link" data-customer-detail="${index}" title="View customer details">${esc(customer.name)}</button>${normalizePriceList(customer.priceList) === 'wholesale' ? ' <span class="badge text-bg-info" title="Billed at wholesale rates">Wholesale</span>' : ''}</td>
           <td>${esc(customer.billing)}</td>
-          <td>${noPhone ? '<span class="badge text-bg-warning" title="No phone number – cannot be reached on WhatsApp">Missing</span>' : esc(customer.phone)}</td>
+          <td class="cust-phone-cell">${noPhone ? '<span class="badge text-bg-warning" title="No phone number – cannot be reached on WhatsApp">Missing</span>' : esc(customer.phone)}</td>
           <td>${esc(customer.email)}</td>
           <td>${noGstin ? '<span class="badge text-bg-light border" title="No GSTIN – billed as an unregistered customer">Missing</span>' : esc(customer.gstin) + gstinBadgeHTML(customer.gstin)}</td>
           <td class="text-end">${count ? rs(total) : '—'}</td>
+          <td class="text-end cust-owed-cell">${count ? `${owed > 0 ? `<b class="pay-due">${rs(owed)}</b>${overdue ? `<span class="due-tag is-overdue">${overdue} overdue</span>` : ''}` : '<span class="text-success fw-semibold">Nil</span>'}<button type="button" class="cust-statement-link" data-customer-statement="${index}" aria-label="Statement for ${esc(customer.name)}" title="All invoices and payments, with the running balance">Statement</button>` : '—'}</td>
           <td class="text-center">${count}</td>
           <td>${last ? esc(dt(last)) : '—'}</td>
           <td class="text-center"><div class="form-check form-switch item-status-switch"><input class="form-check-input" type="checkbox" role="switch" data-customer-toggle="${index}" ${enabled ? 'checked' : ''} aria-label="${enabled ? 'Active' : 'Inactive'}: ${esc(customer.name)}" title="${enabled ? 'Active – shown in the invoice customer list' : 'Inactive – hidden from the invoice customer list'}"></div></td>
@@ -2107,12 +2237,12 @@ function save() {
           </td>
         </tr>`;
       }).join('')
-      : `<tr><td colspan="11" class="customer-directory-empty">${query || customerFilter !== 'all' ? 'No customers match your search or filter.' : 'No customers added or imported yet.'}</td></tr>`;
+      : `<tr><td colspan="12" class="customer-directory-empty">${query || customerFilter !== 'all' ? 'No customers match your search or filter.' : 'No customers added or imported yet.'}</td></tr>`;
     return `
       ${customerBulkBarHTML()}
       <div class="customer-directory-table-wrap">
         <table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table customer-select-table">
-          <thead class="table-light"><tr><th scope="col" class="item-select-cell"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-customer-select-all="${pageRows.map(row => row.index).join(',')}" ${allPageSelected ? 'checked' : ''} ${pageRows.length ? '' : 'disabled'} aria-label="Select all customers on this page"><span>#</span></div></th>${sortHeader('customer', 'name', 'Name')}${sortHeader('customer', 'billing', 'Address')}${sortHeader('customer', 'phone', 'Phone')}${sortHeader('customer', 'email', 'Email')}${sortHeader('customer', 'gstin', 'GSTIN')}${sortHeader('customer', 'total', 'Total Billed', 'text-end')}${sortHeader('customer', 'count', 'Invoices', 'text-center')}${sortHeader('customer', 'last', 'Last Invoice')}${sortHeader('customer', 'status', 'Active', 'text-center')}<th>Action</th></tr></thead>
+          <thead class="table-light"><tr><th scope="col" class="item-select-cell"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-customer-select-all="${pageRows.map(row => row.index).join(',')}" ${allPageSelected ? 'checked' : ''} ${pageRows.length ? '' : 'disabled'} aria-label="Select all customers on this page"><span>#</span></div></th>${sortHeader('customer', 'name', 'Name')}${sortHeader('customer', 'billing', 'Address')}${sortHeader('customer', 'phone', 'Phone', 'cust-phone-col')}${sortHeader('customer', 'email', 'Email')}${sortHeader('customer', 'gstin', 'GSTIN')}${sortHeader('customer', 'total', 'Total Billed', 'text-end')}${sortHeader('customer', 'owed', 'Money Owed', 'text-end cust-owed-col')}${sortHeader('customer', 'count', 'Invoices', 'text-center')}${sortHeader('customer', 'last', 'Last Invoice')}${sortHeader('customer', 'status', 'Active', 'text-center')}<th>Action</th></tr></thead>
           <tbody>${list}</tbody>
         </table>
       </div>
@@ -2214,8 +2344,16 @@ function save() {
     }
   }
 
+  // The template uses the fields and order of the "Add a customer" drawer. Its example row is skipped when the file is imported.
+  function customerCsvTemplate() {
+    const rows = [
+      ['Customer name', 'GSTIN', 'Phone', 'Email', 'Billing address', 'Shipping address', 'Price list', 'Active'],
+      ['EXAMPLE - Sharma General Store (this row is not imported)', '07ABCPE1234F1ZD', '9876543210', 'sharma.store@example.com', '12 Gandhi Road, Karol Bagh, New Delhi 110005', 'Plot 5, Okhla Industrial Area, New Delhi 110020', 'Retail', 'yes']
+    ];
+    return `\uFEFF${rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\r\n')}\r\n`;
+  }
   function downloadCustomerCsv(customers, filename = 'customers-template.csv') {
-    const blob = new Blob([customerCsvContent(customers)], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([customers === null ? customerCsvTemplate() : customerCsvContent(customers)], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -2252,6 +2390,12 @@ function save() {
     if (!customer.name || !customer.billing) {
       status.classList.add('error');
       status.textContent = 'Customer name and address are required.';
+      return;
+    }
+    const contactProblem = formContactProblem(form, [['phone', 'phone', 'Phone'], ['email', 'email', 'Email']]);
+    if (contactProblem) {
+      status.classList.add('error');
+      status.textContent = contactProblem;
       return;
     }
     const gstinCheck = validateGstin(customer.gstin);
@@ -2303,7 +2447,7 @@ function save() {
         return;
       }
       if (!/\.csv$/i.test(file.name)) throw new Error('Choose a CSV file.');
-      const { customers, invalidRows } = parseCustomerCsv(await file.text());
+      const { customers, invalidRows, notes = {} } = parseCustomerCsv(await file.text());
       const seen = new Set(importedCustomers.map(customerDuplicateKey));
       const additions = customers.filter(customer => {
         const key = customerDuplicateKey(customer);
@@ -2324,7 +2468,8 @@ function save() {
       const result = $(`#edBody #customerImportStatus`);
       result.classList.add('success');
       const badGstin = additions.filter(customer => ['error', 'warn'].includes(validateGstin(customer.gstin).status)).length;
-      result.textContent = `${additions.length} customer(s) imported and saved to customers.csv. ${customers.length - additions.length} duplicate(s) skipped.${invalidRows ? ` ${invalidRows} invalid row(s) skipped.` : ''}${badGstin ? ` ${badGstin} imported GSTIN(s) need checking – look for the “Check” or “Invalid” tag in the table.` : ''}`;
+      result.textContent = `${additions.length} customer(s) imported and saved to customers.csv. ${customers.length - additions.length} duplicate(s) skipped.${invalidRows ? ` ${invalidRows} invalid row(s) skipped${notes.noAddress ? ` (${notes.noAddress} without a billing address)` : ''}.` : ''}${notes.examples ? ` ${notes.examples} example row left out.` : ''}${badGstin ? ` ${badGstin} GSTIN(s) need checking – look for the “May be wrong” or “Invalid” tag in the table.` : ''}${notes.phone ? ` ${notes.phone} phone number(s) look wrong.` : ''}${notes.email ? ` ${notes.email} email address(es) look wrong.` : ''}${notes.phone || notes.email ? ' Open those customers with Edit to correct them.' : ''}`;
+      if (badGstin || notes.phone || notes.email) result.classList.replace('success', 'warning');
     } catch (error) {
       console.error('Could not import customer CSV.', error);
       status.classList.add('error');
@@ -2385,6 +2530,16 @@ function save() {
     }
     if (!customer.name || !customer.billing) {
       $('#directoryDrawerError').textContent = 'Customer name and address are required.';
+      $('#directoryDrawerError').hidden = false;
+      return;
+    }
+    const contactProblem = formContactProblem(form, [
+      ['phone', 'phone', 'Phone'], ['email', 'email', 'Email'],
+      ['contactPhone', 'phone', 'Other contact phone'], ['contactEmail', 'email', 'Other contact email'],
+      ['shipPhone', 'phone', 'Shipping address phone'], ['shipEmail', 'email', 'Shipping address email']
+    ]);
+    if (contactProblem) {
+      $('#directoryDrawerError').textContent = contactProblem;
       $('#directoryDrawerError').hidden = false;
       return;
     }
@@ -2472,9 +2627,27 @@ function save() {
     return [...DEMO_ITEMS, ...catalogItems];
   }
 
-  function normalizeItemUnit(value) {
+  // Other ways people write the units (pcs, kgs, ltr ...).
+  const UNIT_ALIASES = {
+    Nos: ['no', 'nos', 'no.', 'number', 'numbers', 'pc', 'pcs', 'piece', 'pieces', 'unit', 'units', 'qty'],
+    Kg: ['kg', 'kgs', 'kilo', 'kilos', 'kilogram', 'kilograms'],
+    Gm: ['g', 'gm', 'gms', 'gram', 'grams', 'gr'],
+    Litre: ['l', 'lt', 'ltr', 'ltrs', 'litre', 'litres', 'liter', 'liters'],
+    Metre: ['m', 'mtr', 'mtrs', 'metre', 'metres', 'meter', 'meters'],
+    'Sq. metre': ['sq. metre', 'sq metre', 'sqm', 'sq.m', 'sq m', 'square metre', 'square meter', 'sq. meter', 'sq meter'],
+    Box: ['box', 'boxes', 'bx'],
+    Packet: ['packet', 'packets', 'pkt', 'pkts', 'pack', 'packs'],
+    Set: ['set', 'sets'],
+    Pair: ['pair', 'pairs', 'pr'],
+    Dozen: ['dozen', 'dozens', 'dz', 'doz']
+  };
+  const unitFromText = value => {
     const text = String(value ?? '').trim().toLowerCase();
-    return QUANTITY_UNITS.find(unit => unit.toLowerCase() === text) || 'Nos';
+    if (!text) return '';
+    return QUANTITY_UNITS.find(unit => unit.toLowerCase() === text) || Object.keys(UNIT_ALIASES).find(unit => UNIT_ALIASES[unit].includes(text)) || null;
+  };
+  function normalizeItemUnit(value) {
+    return unitFromText(value) || 'Nos';
   }
 
   function normalizeItemGst(value) {
@@ -2521,10 +2694,12 @@ function save() {
   function stockUsageMap(records) {
     const usage = new Map();
     records.forEach(invoice => {
-      if (invoice.status !== 'saved') return;
+      // returned goods on a credit note ("put back in stock") count as sold back
+      const back = invoice.status === 'creditnote' && invoice.snapshot?.creditNote?.restock;
+      if (invoice.status !== 'saved' && !back) return;
       (invoice.snapshot?.items || []).forEach(line => {
         const key = String(line.name || '').trim().toLowerCase();
-        const qty = +line.qty || 0;
+        const qty = (+line.qty || 0) * (back ? -1 : 1);
         if (key && qty) usage.set(key, (usage.get(key) || 0) + qty);
       });
     });
@@ -2546,7 +2721,7 @@ function save() {
     if (!changed) return;
     try {
       await persistCatalogItems(updated);
-      const touched = item => { const k = String(item.name || '').trim().toLowerCase(); return (newUsage.get(k) || 0) !== (oldUsage.get(k) || 0); };
+      const touched = item => { const k = String(item.name || '').trim().toLowerCase(); return (newUsage.get(k) || 0) > (oldUsage.get(k) || 0); };   // warn only when stock went down (not for goods returned)
       const list = items => `${items.slice(0, 3).map(item => `${item.name} (${qtyText(item.stock)} left)`).join(', ')}${items.length > 3 ? ` and ${items.length - 3} more` : ''}`;
       const changedItems = updated.filter(touched);
       const danger = changedItems.filter(item => ['out', 'danger'].includes(itemStockState(item)));
@@ -2584,7 +2759,7 @@ function save() {
 
   // Blocking problems (returns a message) – used by the add form and the edit drawer.
   function itemValidationError(item, rateText = String(item.rate)) {
-    if (!item.name || !item.hsn || !rateText || !Number.isFinite(item.rate) || item.rate < 0) return 'Enter an item name, HSN/SAC, and a non-negative rate.';
+    if (!item.name || !item.hsn || !rateText || !Number.isFinite(item.rate) || item.rate < 0) return 'Enter an item name, HSN/SAC, and a retail price of 0 or more.';
     if (!hsnIsValid(item.hsn)) return 'HSN/SAC must be numbers only, with 4, 6 or 8 digits.';
     if (!Number.isFinite(item.cost) || item.cost < 0) return 'Purchase price cannot be negative.';
     if (itemTracksStock(item) && item.stock < 0) return 'Stock cannot be negative. Enter 0 or more, or leave it blank to not track stock.';
@@ -2657,19 +2832,20 @@ function save() {
     const columns = {
       name: findColumn('name', 'item', 'itemname', 'product', 'productname', 'service'),
       hsn: findColumn('hsn', 'sac', 'hsnsac', 'hsnsaccode'),
-      rate: findColumn('rate', 'price', 'unitrate', 'unitprice'),
+      rate: findColumn('rate', 'price', 'unitrate', 'unitprice', 'retailprice', 'retailrate', 'retail', 'sellingprice', 'saleprice'),
       unit: findColumn('unit', 'uom', 'unitofmeasure'),
-      gst: findColumn('gst', 'gstrate', 'gstpercent', 'tax', 'taxrate'),
+      gst: findColumn('gst', 'gstrate', 'gstpercent', 'gstpercentage', 'tax', 'taxrate'),
       cost: findColumn('cost', 'costprice', 'purchaseprice', 'purchase'),
       active: findColumn('active', 'status'),
       wholesale: findColumn('wholesalerate', 'wholesaleprice', 'wholesale'),
-      stock: findColumn('stock', 'stockonhand', 'quantityonhand', 'openingstock'),
+      stock: findColumn('stock', 'stockonhand', 'quantityonhand', 'openingstock', 'stockqty', 'qtyinstock'),
       history: findColumn('pricehistory', 'history')
     };
     if (columns.name < 0) throw new Error('A "name" column is required.');
     if (columns.hsn < 0) throw new Error('An "hsn/sac" column is required.');
-    if (columns.rate < 0) throw new Error('A "rate" column is required.');
-    if (rows.length < 2) return { items: [], invalidRows: 0 };
+    if (columns.rate < 0) throw new Error('A "Retail price" column is required.');
+    const notes = { examples: 0, unit: 0, gst: 0 };
+    if (rows.length < 2) return { items: [], invalidRows: 0, notes };
 
     let invalidRows = 0;
     const items = rows.slice(1).flatMap(values => {
@@ -2678,6 +2854,10 @@ function save() {
         return [];
       }
       const name = String(values[columns.name] || '').trim();
+      if (/^example\b/i.test(name)) { notes.examples++; return []; }   // the sample rows in the downloaded template
+      if (!values.some(v => String(v).trim())) return [];
+      if (columns.unit >= 0 && unitFromText(values[columns.unit]) === null) notes.unit++;
+      if (columns.gst >= 0 && String(values[columns.gst] ?? '').trim() !== '' && !KNOWN_GST_RATES.includes(Number(String(values[columns.gst]).trim().replace('%', '')))) notes.gst++;
       const hsn = String(values[columns.hsn] || '').trim();
       const rawRate = String(values[columns.rate] || '').trim().replace(/,/g, '');
       const rate = Number(rawRate);
@@ -2699,8 +2879,9 @@ function save() {
         active: columns.active < 0 ? true : values[columns.active]
       })];
     });
-    if (!items.length && invalidRows) throw new Error('No valid item rows were found. Each row needs a name, HSN/SAC, and non-negative rate.');
-    return { items, invalidRows };
+    if (!items.length && invalidRows) throw new Error('No valid item rows were found. Each row needs an item name, HSN/SAC and a retail price.');
+    if (!items.length && notes.examples) throw new Error('The file only has the example row. Add your items below it (or replace it), then import again.');
+    return { items, invalidRows, notes };
   }
 
   function itemCsvContent(items) {
@@ -2745,27 +2926,37 @@ function save() {
       <div class="kpi-grid" id="itemKpis">${itemKpisHTML()}</div>
       <div class="customer-import-controls">
         <div class="customer-import-heading">
-          <div><strong>Import items from another CSV</strong><div class="form-text">Required columns: name, hsn/sac, rate. Optional: unit (defaults to Nos), gst (0, 5, 18 or 40; defaults to 18 – old 12 and 28 values are still accepted but flagged). Duplicate items are skipped.</div></div>
+          <div><strong>Import items from another CSV</strong><div class="form-text">Easiest: download the template. It has the same columns as the item list and one example row (it is not imported). Required: Item name, HSN/SAC, Retail price. Optional: Purchase price, Wholesale price, Stock (blank = not tracked), Unit (defaults to Nos), GST % (0, 5, 18 or 40; defaults to 18), Active (yes/no). Items already in the list are skipped.</div></div>
           <button class="btn btn-sm btn-outline-secondary" type="button" data-item-template>Download CSV template</button>
         </div>
-        <label class="visually-hidden" for="itemCsvFile">Choose an item CSV file</label>
-        <input class="form-control" type="file" id="itemCsvFile" accept=".csv,text/csv" title="Choose an item CSV file to import">
+        <label class="upload-drop" for="itemCsvFile"><input type="file" class="upload-input" id="itemCsvFile" accept=".csv,text/csv" title="Choose an item CSV file to import">${UPLOAD_ICON}<strong>Choose a CSV file</strong><span>or drop it here</span></label>
       </div>
       <div class="customer-import-status" id="itemImportStatus" role="status" aria-live="polite"></div>
-      <form id="itemAddForm" class="customer-add-form item-add-form">
-        <div class="customer-directory-heading"><strong>Add an item</strong></div>
-        <div class="customer-add-grid">
-          <label class="customer-field">Item name<input class="form-control" name="name" required maxlength="200" placeholder="Product or service name"></label>
-          <label class="customer-field">HSN/SAC<input class="form-control" name="hsn" required maxlength="50" placeholder="HSN/SAC code"></label>
-          <label class="customer-field">Rate<input class="form-control" name="rate" type="number" min="0" step="any" required placeholder="Unit rate"></label>
-          <label class="customer-field">Wholesale rate<input class="form-control" name="wholesaleRate" type="number" min="0" step="any" placeholder="Optional" title="Used for customers on the Wholesale price list"></label>
-          <label class="customer-field">Purchase price<input class="form-control" name="cost" type="number" min="0" step="any" placeholder="Optional cost"></label>
-          <label class="customer-field">Opening stock<input class="form-control" name="stock" type="number" step="any" placeholder="Optional" title="Leave blank to not track stock for this item"></label>
-          <label class="customer-field">Unit${itemUnitSelectHTML('Nos')}</label>
-          <label class="customer-field">GST %${itemGstSelectHTML(18)}</label>
-          <div class="customer-add-action"><button type="submit" class="btn btn-primary">Add Item</button></div>
-        </div>
-      </form>
+      <div class="customer-drawer-backdrop no-print" id="itemAddDrawerBackdrop" data-add-drawer-close hidden></div>
+      <aside class="customer-drawer profile-drawer add-drawer no-print" id="itemAddDrawer" role="dialog" aria-modal="true" aria-labelledby="itemAddDrawerTitle" aria-hidden="true" inert>
+        <form id="itemAddForm" class="customer-drawer-form add-drawer-form">
+          <header class="customer-drawer-header">
+            <div><h2 id="itemAddDrawerTitle">Add an item</h2><p>Saved to your item list, ready to pick on any invoice.</p></div>
+            <button type="button" class="btn-close" data-add-drawer-close aria-label="Close"></button>
+          </header>
+          <div class="customer-drawer-body">
+            <div class="profile-drawer-grid">
+              <label class="customer-drawer-field" data-field="name">Item name<input class="form-control" name="name" required maxlength="200" placeholder="Enter product or service name"></label>
+              <label class="customer-drawer-field" data-field="hsn">HSN/SAC<input class="form-control" name="hsn" required maxlength="50" placeholder="Enter HSN/SAC code">${hsnHintHTML('')}</label>
+              <label class="customer-drawer-field" data-field="cost">Purchase price<input class="form-control" name="cost" type="number" min="0" step="any" placeholder="Optional – what you pay for it"></label>
+              <label class="customer-drawer-field" data-field="rate">Retail price<input class="form-control" name="rate" type="number" min="0" step="any" required placeholder="Price per unit for retail customers"></label>
+              <label class="customer-drawer-field" data-field="wholesaleRate">Wholesale price<input class="form-control" name="wholesaleRate" type="number" min="0" step="any" placeholder="Optional" title="Used for customers on the Wholesale price list"></label>
+              <label class="customer-drawer-field" data-field="stock">Opening stock<input class="form-control" name="stock" type="number" step="any" placeholder="Optional – blank means not tracked" title="Leave blank to not track stock for this item"></label>
+              <label class="customer-drawer-field" data-field="unit">Unit${itemUnitSelectHTML('Nos')}</label>
+              <label class="customer-drawer-field" data-field="gst">GST %${itemGstSelectHTML(18)}</label>
+            </div>
+          </div>
+          <footer class="customer-drawer-footer">
+            <button type="button" class="btn btn-outline-secondary" data-add-drawer-close>Cancel</button>
+            <button type="submit" class="btn btn-primary">Add Item</button>
+          </footer>
+        </form>
+      </aside>
       <div class="customer-directory-heading"><strong>Item list</strong>
         <div class="customer-directory-tools">
           <select class="form-select form-select-sm customer-filter-select" id="itemFilterSelect" data-item-filter-select aria-label="Filter items">
@@ -2775,6 +2966,7 @@ function save() {
             <input class="form-control form-control-sm directory-search" type="search" data-directory-search="item" value="${esc(directorySearch.item)}" placeholder="Search items…" aria-label="Search items">
             <svg class="directory-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg>
           </div>
+          <button type="button" class="btn btn-primary btn-sm add-drawer-open" data-add-drawer-open="itemAddDrawer">+ Add item</button>
         </div>
       </div>
       <div id="itemDirectoryResults">${itemDirectoryResultsHTML()}</div>`;
@@ -2788,6 +2980,8 @@ function save() {
   const ITEM_RECENT_DAYS = 90;
   const qtyText = n => String(round2(n));
   const percentText = n => `${n >= 0 ? '' : '−'}${Math.abs(n).toFixed(1)}%`;
+  const marginLineHTML = margin => (margin === null || !Number.isFinite(margin) ? ''
+    : `<div class="item-sub"><span class="item-sub-label">Margin</span> <span class="${margin >= 0 ? 'text-success' : 'text-danger'} item-sub-margin">${percentText(margin)}</span></div>`);
 
   // Amount billed for one invoice line (GST included, discount subtracted).
   function invoiceLineAmount(line, priceIncludesGst) {
@@ -2947,8 +3141,8 @@ function save() {
   function stockCellHTML(item) {
     const state = itemStockState(item);
     if (state === 'none') return '—';
-    const badge = state === 'out' ? ' <span class="badge text-bg-danger">Out</span>' : state === 'danger' ? ' <span class="badge text-bg-danger">Very low</span>' : state === 'warning' ? ' <span class="badge text-bg-warning">Low</span>' : '';
-    return `${qtyText(item.stock)}${badge}`;
+    const badge = state === 'out' ? '<span class="badge text-bg-danger">Out</span>' : state === 'danger' ? '<span class="badge text-bg-danger">Very low</span>' : state === 'warning' ? '<span class="badge text-bg-warning">Low</span>' : '';
+    return `${qtyText(item.stock)}${badge ? `<div class="stock-badge-line">${badge}</div>` : ''}`;   // the badge always on its own line, under the number
   }
 
   function itemDirectoryResultsHTML() {
@@ -2967,18 +3161,17 @@ function save() {
       ? pageRows.map(({ item, index, qty, revenue, last, sold, margin, active, invalidHsn, duplicate }) => {
         return `<tr class="${active ? '' : 'item-inactive-row'} ${selectedItems.has(index) ? 'item-selected-row' : ''}">
           <th scope="row" class="item-select-cell directory-row-number"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-item-select="${index}" ${selectedItems.has(index) ? 'checked' : ''} aria-label="Select ${esc(item.name)}"><span>${index + 1}</span></div></th>
-          <td><button type="button" class="item-name-link" data-item-detail="${index}" title="View item details">${esc(item.name)}</button>${duplicate ? ' <span class="badge text-bg-warning" title="Another item has the same or a very similar name">Duplicate?</span>' : ''}</td>
-          <td>${esc(item.hsn)}${invalidHsn ? ` <span class="badge text-bg-warning" title="HSN/SAC should be 4, 6 or 8 digits">${String(item.hsn || '').trim() ? 'Invalid' : 'Missing'}</span>` : ''}</td>
+          <td class="item-name-cell"><button type="button" class="item-name-link" data-item-detail="${index}" title="View item details">${esc(item.name)}</button>${duplicate ? ' <span class="badge text-bg-warning" title="Another item has the same or a very similar name">Duplicate?</span>' : ''}
+            <div class="item-sub"><span class="item-sub-label">HSN/SAC</span> <span class="item-sub-value">${String(item.hsn || '').trim() ? esc(item.hsn) : '—'}</span>${invalidHsn ? ` <span class="badge text-bg-warning" title="HSN/SAC should be 4, 6 or 8 digits">${String(item.hsn || '').trim() ? 'Invalid' : 'Missing'}</span> ${gstHsnLinkHTML('Check ↗')}` : ''}</div></td>
           <td class="text-end">${item.cost > 0 ? fmt(item.cost) : '—'}</td>
-          <td class="text-end">${fmt(item.rate)}${!(+item.rate > 0) ? ' <span class="badge text-bg-warning">₹0</span>' : ''}</td>
-          <td class="text-end">${item.wholesaleRate > 0 ? fmt(item.wholesaleRate) : '—'}</td>
-          <td class="text-end ${margin === null ? '' : margin >= 0 ? 'text-success' : 'text-danger'}">${margin === null ? '—' : percentText(margin)}</td>
+          <td class="text-end">${fmt(item.rate)}${!(+item.rate > 0) ? ' <span class="badge text-bg-warning">₹0</span>' : ''}${marginLineHTML(margin)}</td>
+          <td class="text-end">${item.wholesaleRate > 0 ? fmt(item.wholesaleRate) + marginLineHTML(item.cost > 0 ? (item.wholesaleRate - item.cost) / item.wholesaleRate * 100 : null) : '—'}</td>
           <td class="text-end">${stockCellHTML(item)}</td>
           <td>${esc(item.unit || 'Nos')}</td>
           <td>${normalizeItemGst(item.gst)}%${isLegacyGst(item.gst) ? ' <span class="badge text-bg-warning" title="12% and 28% were removed in the 22 Sep 2025 GST reform – check the current rate">Old</span>' : ''}</td>
           <td class="text-end">${sold ? qtyText(qty) : '—'}</td>
           <td class="text-end">${sold ? rs(revenue) : '—'}</td>
-          <td>${last ? esc(dt(last)) : '—'}</td>
+          <td class="item-last-cell">${last ? esc(dt(last)) : '—'}</td>
           <td class="text-center"><div class="form-check form-switch item-status-switch"><input class="form-check-input" type="checkbox" role="switch" data-item-toggle="${index}" ${active ? 'checked' : ''} aria-label="${active ? 'Active' : 'Inactive'}: ${esc(item.name)}" title="${active ? 'Active – shown in the invoice item list' : 'Inactive – hidden from the invoice item list'}"></div></td>
           <td class="directory-row-actions">
             <button type="button" class="btn btn-sm btn-outline-primary" data-item-edit="${index}" aria-label="Edit ${esc(item.name)}">Edit</button>
@@ -2986,13 +3179,13 @@ function save() {
           </td>
         </tr>`;
       }).join('')
-      : `<tr><td colspan="15" class="customer-directory-empty">${query || itemFilter !== 'all' ? 'No items match your search or filter.' : 'No items added or imported yet.'}</td></tr>`;
+      : `<tr><td colspan="13" class="customer-directory-empty">${query || itemFilter !== 'all' ? 'No items match your search or filter.' : 'No items added or imported yet.'}</td></tr>`;
     return `
       ${itemBulkBarHTML()}
       <div class="customer-directory-table-wrap item-table-wrap">
         <table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table item-directory-table">
           <thead class="table-light"><tr>
-            <th scope="col" class="item-select-cell"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-item-select-all="${pageRows.map(row => row.index).join(',')}" ${allPageSelected ? 'checked' : ''} ${pageRows.length ? '' : 'disabled'} aria-label="Select all items on this page"><span>#</span></div></th>${sortHeader('item', 'name', 'Name', 'item-name-col')}${sortHeader('item', 'hsn', '<span class="two-line-label">HSN/<br>SAC</span>')}${sortHeader('item', 'cost', 'Cost', 'text-end')}${sortHeader('item', 'rate', 'Retail', 'text-end')}${sortHeader('item', 'wholesale', 'Wholesale', 'text-end')}${sortHeader('item', 'margin', 'Margin', 'text-end')}${sortHeader('item', 'stock', 'Stock', 'text-end')}${sortHeader('item', 'unit', 'Unit')}${sortHeader('item', 'gst', 'GST')}${sortHeader('item', 'qty', '<span class="two-line-label">Qty<br>Sold</span>', 'text-end')}${sortHeader('item', 'revenue', 'Revenue', 'text-end')}${sortHeader('item', 'last', '<span class="two-line-label">Last<br>Sold</span>')}${sortHeader('item', 'status', 'Active', 'text-center')}<th>Action</th>
+            <th scope="col" class="item-select-cell"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-item-select-all="${pageRows.map(row => row.index).join(',')}" ${allPageSelected ? 'checked' : ''} ${pageRows.length ? '' : 'disabled'} aria-label="Select all items on this page"><span>#</span></div></th>${sortHeader('item', 'name', 'Name', 'item-name-col')}${sortHeader('item', 'cost', 'Purchase Price', 'text-end item-price-col')}${sortHeader('item', 'rate', 'Retail Price', 'text-end item-price-col')}${sortHeader('item', 'wholesale', 'Wholesale Price', 'text-end item-price-col')}${sortHeader('item', 'stock', 'Stock', 'text-end')}${sortHeader('item', 'unit', 'Unit')}${sortHeader('item', 'gst', 'GST')}${sortHeader('item', 'qty', 'Qty Sold', 'text-end item-qty-col')}${sortHeader('item', 'revenue', 'Revenue', 'text-end')}${sortHeader('item', 'last', 'Last Sold', 'item-last-col')}${sortHeader('item', 'status', 'Active', 'text-center')}<th>Action</th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>
@@ -3075,7 +3268,7 @@ function save() {
   function bulkPriceFormHTML() {
     return `<div class="row g-2">
       <div class="col-6"><label class="form-label small mb-1" for="bulkPriceField">Change</label>
-        <select class="form-select form-select-sm" id="bulkPriceField"><option value="rate">Retail rate</option><option value="wholesaleRate">Wholesale rate</option><option value="cost">Purchase price</option></select></div>
+        <select class="form-select form-select-sm" id="bulkPriceField"><option value="rate">Retail price</option><option value="wholesaleRate">Wholesale price</option><option value="cost">Purchase price</option></select></div>
       <div class="col-6"><label class="form-label small mb-1" for="bulkPriceMethod">How</label>
         <select class="form-select form-select-sm" id="bulkPriceMethod"></select></div>
       <div class="col-6"><label class="form-label small mb-1" for="bulkPriceValue" id="bulkPriceValueLabel">Percent</label>
@@ -3304,9 +3497,11 @@ function save() {
     return `
       ${notes.length ? `<div class="alert alert-warning py-2 px-3 small mb-3"><ul class="mb-0 ps-3">${notes.map(note => `<li>${esc(note)}</li>`).join('')}</ul></div>` : ''}
       <div class="item-detail-grid">
-        ${detail('Selling rate', rs(item.rate))}
         ${detail('Purchase price', item.cost > 0 ? rs(item.cost) : '—')}
-        ${detail('Margin', margin === null ? '—' : `<span class="${margin >= 0 ? 'text-success' : 'text-danger'}">${percentText(margin)} (${rs(item.rate - item.cost)})</span>`)}
+        ${detail('Retail price', rs(item.rate))}
+        ${detail('Wholesale price', item.wholesaleRate > 0 ? rs(item.wholesaleRate) : '<span class="text-muted">Same as retail</span>')}
+        ${detail('Retail margin', margin === null ? '—' : `<span class="${margin >= 0 ? 'text-success' : 'text-danger'}">${percentText(margin)} (${rs(item.rate - item.cost)})</span>`)}
+        ${item.wholesaleRate > 0 && item.cost > 0 ? detail('Wholesale margin', (m => `<span class="${m >= 0 ? 'text-success' : 'text-danger'}">${percentText(m)} (${rs(item.wholesaleRate - item.cost)})</span>`)((item.wholesaleRate - item.cost) / item.wholesaleRate * 100)) : ''}
         ${detail('GST', `${normalizeItemGst(item.gst)}%`)}
         ${detail('Unit', esc(item.unit || 'Nos'))}
         ${detail('Status', item.active === false ? 'Inactive' : 'Active')}
@@ -3402,12 +3597,12 @@ function save() {
     return (!from || date >= from) && (!to || date <= to);
   }
 
-  const invoiceKind = invoice => (invoice.status === 'draft' ? (invoice.snapshot?.docType === 'quotation' ? 'quotation' : 'draft') : invoice.status === 'quotation' ? 'quotation' : 'saved');
+  const invoiceKind = invoice => (invoice.status === 'cancelled' ? 'cancelled' : invoice.status === 'creditnote' ? 'creditnote' : invoice.status === 'draft' ? (invoice.snapshot?.docType === 'quotation' ? 'quotation' : 'draft') : invoice.status === 'quotation' ? 'quotation' : 'saved');
   const sumTotals = list => round2(list.reduce((a, invoice) => a + (+invoice.total || 0), 0));
 
   /* ---------- reports: sales, GST, day book, party-wise, profit + CSV / Excel / PDF export ---------- */
   let reportRange = 'this-fy', reportFrom = '', reportTo = '', reportGroup = 'customer', reportChartBy = 'month', reportType = 'sales', reportParty = '';
-  const REPORT_TYPES = [['sales', 'Sales'], ['gst', 'GST'], ['daybook', 'Day book'], ['party', 'Party-wise'], ['profit', 'Profit']];
+  const REPORT_TYPES = [['sales', 'Sales'], ['pl', 'Profit & loss'], ['gstpay', 'GST to pay'], ['gst', 'GST by rate'], ['profit', 'Profit by item'], ['daybook', 'Day book'], ['party', 'Party-wise'], ['receivables', 'Receivables']];
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const monthLabel = ym => `${MONTH_NAMES[(+ym.slice(5, 7) || 1) - 1]} ${ym.slice(0, 4)}`;
   const shortMoney = v => {
@@ -3417,7 +3612,58 @@ function save() {
     if (n >= 1e3) return `${sign}₹${+(n / 1e3).toFixed(1)}K`;
     return `${sign}₹${Math.round(n)}`;
   };
-  const paidState = invoice => (invoice.snapshot?.watermark === 'notpaid' ? 'Not paid' : invoice.snapshot?.watermark === 'paid' ? 'Paid' : '—');
+  const paidState = invoice => ({ paid: 'Paid', part: 'Part paid', notpaid: 'Not paid' })[invoicePaymentState(invoice).state];   // from the payments recorded
+
+  // Receivables: money owed today on every saved invoice (the period does not apply), by customer and by how late it is.
+  const AGEING_BUCKETS = [
+    ['nodue', 'No due date', '#94a3b8'], ['current', 'Not yet due', '#22c55e'], ['d30', '1–30 days late', '#eab308'],
+    ['d60', '31–60 days late', '#f97316'], ['d90', '61–90 days late', '#ef4444'], ['d90p', 'Over 90 days late', '#991b1b']
+  ];
+  function receivablesData() {
+    const buckets = Object.fromEntries(AGEING_BUCKETS.map(([key]) => [key, { amount: 0, count: 0 }]));
+    const people = new Map();
+    const totals = { owed: 0, count: 0, overdue: 0, overdueCount: 0, soon: 0, soonCount: 0 };
+    archivedInvoices.filter(invoice => invoiceKind(invoice) === 'saved').forEach(invoice => {
+      const info = invoicePaymentState(invoice);
+      if (!(info.due > 0)) return;
+      const d = invoiceDueInfo(invoice, info);
+      const bucket = !d.dueDate ? 'nodue' : !d.overdue ? 'current' : d.days <= 30 ? 'd30' : d.days <= 60 ? 'd60' : d.days <= 90 ? 'd90' : 'd90p';
+      buckets[bucket].amount = round2(buckets[bucket].amount + info.due); buckets[bucket].count++;
+      totals.owed = round2(totals.owed + info.due); totals.count++;
+      if (d.overdue) { totals.overdue = round2(totals.overdue + info.due); totals.overdueCount++; }
+      if (d.soon) { totals.soon = round2(totals.soon + info.due); totals.soonCount++; }
+      const name = String(invoice.customerName || '').trim() || '(no customer)';
+      const e = people.get(name.toLowerCase()) || { name, count: 0, owed: 0, overdue: 0, oldestDue: '', daysLate: 0 };
+      e.count++; e.owed = round2(e.owed + info.due);
+      if (d.overdue) { e.overdue = round2(e.overdue + info.due); e.daysLate = Math.max(e.daysLate, d.days); }
+      if (d.dueDate && (!e.oldestDue || d.dueDate < e.oldestDue)) e.oldestDue = d.dueDate;
+      people.set(name.toLowerCase(), e);
+    });
+    return { buckets, totals, people: [...people.values()].sort((a, b) => b.owed - a.owed || b.overdue - a.overdue) };
+  }
+
+  function receivablesAgeingHTML(rd) {
+    const total = rd.totals.owed;
+    if (!total) return '<div class="rp-card"><div class="rp-card-head"><strong>Money owed by how late it is</strong></div><div class="rp-empty">Nobody owes you money. Every saved invoice is paid.</div></div>';
+    const shown = AGEING_BUCKETS.filter(([key]) => rd.buckets[key].amount > 0);
+    const bar = shown.map(([key, label, color]) => `<span class="ag-seg" style="width:${(rd.buckets[key].amount / total * 100).toFixed(2)}%;background:${color}" title="${esc(label)}: ${esc(rs(rd.buckets[key].amount))}"></span>`).join('');
+    const legend = AGEING_BUCKETS.map(([key, label, color]) => {
+      const b = rd.buckets[key];
+      return `<li class="${b.amount ? '' : 'is-empty'}"><span class="ag-dot" style="background:${color}"></span><span class="ag-label">${label}</span><span class="ag-amt">${b.amount ? rs(b.amount) : '—'}</span><span class="ag-count">${b.count ? `${b.count} invoice${b.count === 1 ? '' : 's'}` : ''}</span></li>`;
+    }).join('');
+    return `<div class="rp-card"><div class="rp-card-head"><strong>Money owed by how late it is</strong></div>
+      <div class="ag-bar" role="img" aria-label="Money owed by how late it is">${bar}</div>
+      <ul class="ag-legend">${legend}</ul>
+      <div class="form-text">Invoices without a due date are never counted as late. Set a due date on the invoice to track it.</div></div>`;
+  }
+
+  function receivablesTopHTML(rd) {
+    const rows = rd.people.slice(0, 5);
+    const max = rows.length ? rows[0].owed || 1 : 1;
+    const body = rows.length ? rows.map((p, i) => `<li class="rp-top-row"><span class="rp-top-rank">${i + 1}</span><div class="rp-top-main"><div class="rp-top-name">${esc(p.name)}${p.overdue ? ` <span class="due-tag is-overdue d-inline-block mt-0">${rs(p.overdue)} overdue</span>` : ''}</div><div class="rp-top-meter is-owed"><span style="width:${(p.owed / max * 100).toFixed(1)}%"></span></div></div><span class="rp-top-value">${rs(p.owed)}</span></li>`).join('')
+      : '<li class="rp-empty">Nobody owes you money.</li>';
+    return `<div class="rp-card"><div class="rp-card-head"><strong>Who owes the most</strong></div><ol class="rp-top">${body}</ol></div>`;
+  }
 
   function reportInvoices() {
     const bounds = archiveRangeBounds(reportRange, reportFrom, reportTo);
@@ -3443,29 +3689,41 @@ function save() {
     });
   }
 
+  // Credit notes dated in the report period. They are taken off sales, GST and profit (returned goods also off the quantity).
+  function reportCreditNotes() {
+    const bounds = archiveRangeBounds(reportRange, reportFrom, reportTo);
+    return archivedInvoices.filter(record => record.status === 'creditnote' && inDateRange(record, bounds));
+  }
+  const cnBaseName = name => String(name).replace(/ \((rate difference|discount after sale|adjustment)\)$/, '');
+
   function reportAggregate() {
     const invoices = reportInvoices();
+    const creditNotes = reportCreditNotes();
     const maps = { customer: new Map(), item: new Map(), month: new Map() };
-    const totals = { count: invoices.length, taxable: 0, tax: 0, total: 0 };
+    const totals = { count: invoices.length, taxable: 0, tax: 0, total: 0, creditNotes: creditNotes.length, credited: 0 };
     const records = [];
     const add = (map, key, label, v) => {
       const entry = map.get(key) || { label, count: 0, qty: 0, taxable: 0, tax: 0, total: 0 };
       entry.count += v.count || 0; entry.qty += v.qty || 0; entry.taxable += v.taxable; entry.tax += v.tax; entry.total += v.total;
       map.set(key, entry);
     };
-    invoices.forEach(invoice => {
-      const lines = reportLines(invoice);
+    [...invoices.map(invoice => [invoice, 1]), ...creditNotes.map(note => [note, -1])].forEach(([invoice, sign]) => {
+      const isCreditNote = sign < 0;
+      const returned = isCreditNote && invoice.snapshot?.creditNote?.mode === 'return';
+      const lines = reportLines(invoice).map(l => (isCreditNote ? { ...l, name: cnBaseName(l.name), qty: returned ? -l.qty : 0, taxable: -l.taxable, tax: -l.tax } : l));
       const taxable = lines.reduce((a, l) => a + l.taxable, 0), tax = lines.reduce((a, l) => a + l.tax, 0);
-      const total = +invoice.total || 0;
+      const total = (+invoice.total || 0) * sign;
       const snap = invoice.snapshot || {};
       const intra = Boolean(snap.seller?.state && snap.meta?.pos && snap.seller.state === snap.meta.pos);
-      records.push({ invoice, lines, taxable, tax, total, intra });
+      records.push({ invoice, lines, taxable, tax, total, intra, isCreditNote });
       totals.taxable += taxable; totals.tax += tax; totals.total += total;
+      if (isCreditNote) totals.credited -= total;
+      const count = isCreditNote ? 0 : 1;
       const name = String(invoice.customerName || '').trim() || '(no customer)';
-      add(maps.customer, name.toLowerCase(), name, { count: 1, taxable, tax, total });
+      add(maps.customer, name.toLowerCase(), name, { count, taxable, tax, total });
       const month = String(invoice.invoiceDate || '').slice(0, 7) || 'unknown';
-      add(maps.month, month, month === 'unknown' ? 'No date' : monthLabel(month), { count: 1, taxable, tax, total });
-      lines.forEach(line => add(maps.item, line.name.toLowerCase(), line.name, { count: 1, qty: line.qty, taxable: line.taxable, tax: line.tax, total: line.taxable + line.tax }));
+      add(maps.month, month, month === 'unknown' ? 'No date' : monthLabel(month), { count, taxable, tax, total });
+      lines.forEach(line => add(maps.item, line.name.toLowerCase(), line.name, { count, qty: line.qty, taxable: line.taxable, tax: line.tax, total: line.taxable + line.tax }));
     });
     return { invoices, maps, totals, records };
   }
@@ -3478,8 +3736,71 @@ function save() {
 
   /* A dataset is one table: { title, file, cols: [{ h, kind }], rows: [[...]], foot: [...] | null, note }.
      kind: text | int | money | pct. The page, the CSV, the Excel file and the PDF are all made from it. */
+  // Purchases, returns to suppliers and expenses in the report period (from purchases.js / expenses.js).
+  function reportBuying() {
+    const [from, to] = archiveRangeBounds(reportRange, reportFrom, reportTo);
+    const inRange = d => Boolean(d) && (!from || d >= from) && (!to || d <= to);
+    const bills = typeof purchases !== 'undefined' ? purchases.filter(b => inRange(b.billDate)) : [];
+    const unbilled = typeof supplies !== 'undefined' ? supplies.filter(s => !supplyIsBilled(s) && inRange(s.date)) : [];
+    const returns = typeof purchases !== 'undefined' ? purchases.flatMap(b => (b.returns || []).map(r => ({ ...r, bill: b }))).filter(r => inRange(r.date)) : [];
+    const spent = typeof expenses !== 'undefined' ? expenses.filter(x => inRange(x.date)) : [];
+    const hasGstin = b => Boolean(supplierById(b.supplierId)?.gstin);
+    const heads = list => list.reduce((a, x) => ({ cgst: a.cgst + (+x.cgst || 0), sgst: a.sgst + (+x.sgst || 0), igst: a.igst + (+x.igst || 0) }), { cgst: 0, sgst: 0, igst: 0 });
+    return { from, to, inRange, bills, unbilled, returns, spent, hasGstin, heads,
+      itcBills: heads(bills.filter(hasGstin)), itcReturns: heads(returns.filter(r => hasGstin(r.bill))), itcExpenses: heads(spent.filter(x => expenseClaimable(x))),
+      lostGst: round2(bills.filter(b => !hasGstin(b)).reduce((a, b) => a + b.cgst + b.sgst + b.igst, 0) + spent.filter(x => !expenseClaimable(x)).reduce((a, x) => a + expenseGst(x), 0)) };
+  }
+  const plCosts = () => { const m = new Map(); catalogItems.forEach(item => m.set(String(item.name || '').trim().toLowerCase(), +item.cost > 0 ? +item.cost : 0)); return m; };
+
   function reportDataset(agg) {
     const money = v => (v === null || v === undefined ? null : round2(v));
+    if (reportType === 'pl') {
+      const costs = plCosts();
+      let cogs = 0, uncosted = 0, uncostedSales = 0;
+      reportRows(agg, 'item').forEach(r => { const c = costs.get(r.key) || 0; if (c) cogs += c * r.qty; else if (r.taxable) { uncosted++; uncostedSales += r.taxable; } });
+      const buy = reportBuying();
+      const byCat = new Map();
+      // An expense counts without its GST when the GST is claimed back; otherwise the GST is part of the cost.
+      buy.spent.forEach(x => byCat.set(x.category, (byCat.get(x.category) || 0) + (expenseClaimable(x) ? x.taxable : x.total)));
+      const cats = [...byCat.entries()].sort((a, b) => b[1] - a[1]);
+      const sales = agg.totals.taxable, gross = sales - cogs, spentTotal = cats.reduce((a, [, v]) => a + v, 0), net = gross - spentTotal;
+      const bought = buy.bills.reduce((a, b) => a + b.taxable, 0) + buy.unbilled.reduce((a, s) => a + s.taxable, 0) - buy.returns.reduce((a, r) => a + r.taxable, 0);
+      const rows = [
+        ['Sales (before GST)', money(sales), agg.totals.creditNotes ? `${agg.totals.count} invoices, less ${agg.totals.creditNotes} credit note${agg.totals.creditNotes === 1 ? '' : 's'}` : `${agg.totals.count} saved invoice${agg.totals.count === 1 ? '' : 's'}`],
+        ['Cost of the goods sold', money(-cogs), 'Quantity sold × purchase price in Item Details'],
+        ['Gross profit', money(gross), sales ? `${(gross / sales * 100).toFixed(1)}% of sales` : ''],
+        ...cats.map(([c, v]) => [`Expense: ${c}`, money(-v), '']),
+        ['Total expenses', money(-spentTotal), `${buy.spent.length} expense${buy.spent.length === 1 ? '' : 's'}`]
+      ];
+      return {
+        title: 'Profit & loss', file: 'profit-and-loss', strong: [0, 2, rows.length - 1], empty: 'No sales or expenses in this period yet.',
+        pl: { sales, cogs, gross, expenses: spentTotal, net, bought, uncosted, uncostedSales, margin: sales ? net / sales * 100 : 0 },
+        note: `Net profit = sales − cost of the goods sold − expenses (all before GST). Stock you bought is counted as a cost when it is sold, not when you buy it: goods bought in this period cost ${rs(round2(bought))} before GST${bought > cogs ? ', and what is not sold yet is still in your stock' : ''}.${uncosted ? ` ${uncosted} item${uncosted === 1 ? ' has' : 's have'} no purchase price (sales ${rs(round2(uncostedSales))}), so ${uncosted === 1 ? 'its' : 'their'} cost is missing and the profit is higher than it really is. Add the price in Item Details.` : ''}`,
+        cols: [{ h: 'Particulars', kind: 'text' }, { h: 'Amount', kind: 'money' }, { h: 'How it is worked out', kind: 'text' }],
+        rows, foot: ['Net profit', money(net), net >= 0 ? 'Profit' : 'Loss']
+      };
+    }
+    if (reportType === 'gstpay') {
+      const buy = reportBuying();
+      const months = new Map();
+      const add = (date, key, v) => { const m = String(date).slice(0, 7); const e = months.get(m) || { out: 0, bills: 0, exp: 0 }; e[key] += v; months.set(m, e); };
+      agg.records.forEach(r => add(r.invoice.invoiceDate, 'out', r.tax));
+      buy.bills.filter(buy.hasGstin).forEach(b => add(b.billDate, 'bills', b.cgst + b.sgst + b.igst));
+      buy.returns.filter(r => buy.hasGstin(r.bill)).forEach(r => add(r.date, 'bills', -(r.cgst + r.sgst + r.igst)));
+      buy.spent.filter(x => expenseClaimable(x)).forEach(x => add(x.date, 'exp', expenseGst(x)));
+      const rows = [...months.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([m, e]) => [monthLabel(m), money(e.out), money(e.bills), money(e.exp), money(e.out - e.bills - e.exp)]);
+      const sum = i => round2(rows.reduce((a, r) => a + r[i], 0));
+      const out = { cgst: 0, sgst: 0, igst: 0 };
+      agg.records.forEach(r => { if (r.intra) { out.cgst += r.tax / 2; out.sgst += r.tax / 2; } else out.igst += r.tax; });
+      const credit = { cgst: buy.itcBills.cgst - buy.itcReturns.cgst + buy.itcExpenses.cgst, sgst: buy.itcBills.sgst - buy.itcReturns.sgst + buy.itcExpenses.sgst, igst: buy.itcBills.igst - buy.itcReturns.igst + buy.itcExpenses.igst };
+      return {
+        title: 'GST to pay, by month', file: 'gst-to-pay', empty: 'No sales, purchases or expenses in this period yet.',
+        gstpay: { out, credit, lost: buy.lostGst },
+        note: `GST to pay = GST collected on sales − GST credit (input tax credit) on purchase bills and expenses. Credit counts only for bills from suppliers with a GSTIN, less GST on goods returned to suppliers. A minus figure is credit carried to the next month. This is a guide for your GST return; your accountant files the final figures.`,
+        cols: [{ h: 'Month', kind: 'text' }, { h: 'GST collected', kind: 'money' }, { h: 'Credit: purchases', kind: 'money' }, { h: 'Credit: expenses', kind: 'money' }, { h: 'GST to pay', kind: 'money' }],
+        rows, foot: rows.length ? ['Total', sum(1), sum(2), sum(3), sum(4)] : null
+      };
+    }
     if (reportType === 'gst') {
       const byRate = new Map();
       agg.records.forEach(rec => rec.lines.forEach(line => {
@@ -3491,48 +3812,62 @@ function save() {
       const rows = [...byRate.entries()].sort((a, b) => a[0] - b[0]).map(([g, e]) => [`${g}%`, money(e.taxable), money(e.cgst), money(e.sgst), money(e.igst), money(e.cgst + e.sgst + e.igst)]);
       const sum = i => round2(rows.reduce((a, r) => a + r[i], 0));
       return {
-        title: 'GST collected by rate', file: 'gst-by-rate', note: 'CGST and SGST are for sales within your state, IGST for sales to other states. Saved invoices only.',
+        title: 'GST collected by rate', file: 'gst-by-rate', note: `CGST and SGST are for sales within your state, IGST for sales to other states. Saved invoices${agg.totals.creditNotes ? `, less ${agg.totals.creditNotes} credit note${agg.totals.creditNotes === 1 ? '' : 's'} (${rs(round2(agg.totals.credited))})` : ' only'}.`,
         cols: [{ h: 'GST rate', kind: 'text' }, { h: 'Taxable value', kind: 'money' }, { h: 'CGST', kind: 'money' }, { h: 'SGST', kind: 'money' }, { h: 'IGST', kind: 'money' }, { h: 'Total GST', kind: 'money' }],
         rows, foot: rows.length ? ['Total', sum(1), sum(2), sum(3), sum(4), sum(5)] : null
       };
     }
     if (reportType === 'daybook') {
       const recs = [...agg.records].sort((a, b) => String(a.invoice.invoiceDate).localeCompare(String(b.invoice.invoiceDate)) || String(a.invoice.invoiceNo).localeCompare(String(b.invoice.invoiceNo)));
-      const rows = recs.map(r => [dt(r.invoice.invoiceDate), r.invoice.invoiceNo, r.invoice.customerName, money(r.taxable), money(r.tax), money(r.total), paidState(r.invoice)]);
+      const rows = recs.map(r => [dt(r.invoice.invoiceDate), r.invoice.invoiceNo, r.invoice.customerName, money(r.taxable), money(r.tax), money(r.total), r.isCreditNote ? `Credit note (against ${r.invoice.snapshot?.creditNote?.against || ''})` : paidState(r.invoice)]);
       return {
-        title: 'Day book', file: 'day-book', note: 'Every saved invoice in date order. The last column is the Paid / Not paid mark you set on the invoice.',
+        title: 'Day book', file: 'day-book', note: 'Every saved invoice and credit note in date order. Credit notes are shown in minus. The last column is the payment status.',
         cols: [{ h: 'Date', kind: 'text' }, { h: 'Invoice no.', kind: 'text' }, { h: 'Customer', kind: 'text' }, { h: 'Taxable', kind: 'money' }, { h: 'GST', kind: 'money' }, { h: 'Total', kind: 'money' }, { h: 'Status', kind: 'text' }],
         rows, foot: rows.length ? ['', '', 'Total', money(agg.totals.taxable), money(agg.totals.tax), money(agg.totals.total), ''] : null
+      };
+    }
+    if (reportType === 'receivables') {
+      const rd = receivablesData();
+      return {
+        title: 'Money owed by customer', file: 'receivables', asOf: true, statementLinks: true, receivables: rd,
+        empty: 'Nobody owes you money. Every saved invoice is paid.',
+        note: 'Money owed today on all saved invoices (the period does not apply). Click a customer to see their statement.',
+        cols: [{ h: 'Customer', kind: 'text' }, { h: 'Invoices due', kind: 'int' }, { h: 'Money owed', kind: 'money' }, { h: 'Overdue', kind: 'money' }, { h: 'Oldest due date', kind: 'text' }, { h: 'Days late', kind: 'int' }],
+        rows: rd.people.map(p => [p.name, p.count, p.owed, p.overdue || '', p.oldestDue ? dt(p.oldestDue) : '', p.daysLate || '']),
+        foot: rd.people.length ? ['Total', rd.totals.count, rd.totals.owed, rd.totals.overdue, '', ''] : null
       };
     }
     if (reportType === 'party') {
       if (reportParty) {
         const recs = agg.records.filter(r => String(r.invoice.customerName || '').trim().toLowerCase() === reportParty.toLowerCase())
           .sort((a, b) => String(a.invoice.invoiceDate).localeCompare(String(b.invoice.invoiceDate)));
-        const rows = recs.map(r => [dt(r.invoice.invoiceDate), r.invoice.invoiceNo, money(r.taxable), money(r.tax), money(r.total), paidState(r.invoice)]);
+        const rows = recs.map(r => { if (r.isCreditNote) return [dt(r.invoice.invoiceDate), r.invoice.invoiceNo, money(r.taxable), money(r.tax), money(r.total), 0, 0, `Credit note (against ${r.invoice.snapshot?.creditNote?.against || ''})`]; const pay = invoicePaymentState(r.invoice); return [dt(r.invoice.invoiceDate), r.invoice.invoiceNo, money(r.taxable), money(r.tax), money(r.total), money(pay.paid), money(pay.due), paidState(r.invoice)]; });
         const sum = i => round2(rows.reduce((a, r) => a + r[i], 0));
         return {
-          title: `Invoices of ${reportParty}`, file: `party-${reportParty.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'customer'}`, note: '',
-          cols: [{ h: 'Date', kind: 'text' }, { h: 'Invoice no.', kind: 'text' }, { h: 'Taxable', kind: 'money' }, { h: 'GST', kind: 'money' }, { h: 'Total', kind: 'money' }, { h: 'Status', kind: 'text' }],
-          rows, foot: rows.length ? ['', 'Total', sum(2), sum(3), sum(4), ''] : null
+          title: `Invoices of ${reportParty}`, file: `party-${reportParty.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'customer'}`, note: 'Received and balance due follow the payments recorded.',
+          cols: [{ h: 'Date', kind: 'text' }, { h: 'Invoice no.', kind: 'text' }, { h: 'Taxable', kind: 'money' }, { h: 'GST', kind: 'money' }, { h: 'Total', kind: 'money' }, { h: 'Received', kind: 'money' }, { h: 'Balance due', kind: 'money' }, { h: 'Status', kind: 'text' }],
+          rows, foot: rows.length ? ['', 'Total', sum(2), sum(3), sum(4), sum(5), sum(6), ''] : null
         };
       }
       const parties = new Map();
       agg.records.forEach(rec => {
         const name = String(rec.invoice.customerName || '').trim() || '(no customer)';
-        const e = parties.get(name.toLowerCase()) || { name, count: 0, total: 0, paid: 0, notpaid: 0, last: '' };
-        e.count++; e.total += rec.total;
-        const state = paidState(rec.invoice);
-        if (state === 'Paid') e.paid += rec.total; else if (state === 'Not paid') e.notpaid += rec.total;
+        const e = parties.get(name.toLowerCase()) || { name, count: 0, total: 0, paid: 0, due: 0, last: '' };
+        e.total += rec.total;
+        if (!rec.isCreditNote) {
+          e.count++;
+          const pay = invoicePaymentState(rec.invoice);
+          e.paid += pay.paid; e.due += pay.due;
+        }
         if (String(rec.invoice.invoiceDate) > e.last) e.last = String(rec.invoice.invoiceDate);
         parties.set(name.toLowerCase(), e);
       });
       const list = [...parties.values()].sort((a, b) => b.total - a.total);
-      const rows = list.map(e => [e.name, e.count, money(e.total), money(e.paid), money(e.notpaid), e.last ? dt(e.last) : '']);
+      const rows = list.map(e => [e.name, e.count, money(e.total), money(e.paid), money(e.due), e.last ? dt(e.last) : '']);
       const sum = i => round2(rows.reduce((a, r) => a + r[i], 0));
       return {
-        title: 'Party-wise sales', file: 'party-wise', partyLinks: true, note: 'Click a customer to see their invoices. “Paid” and “Not paid” follow the mark you set on each invoice. Unmarked invoices are in the total only.',
-        cols: [{ h: 'Customer', kind: 'text' }, { h: 'Invoices', kind: 'int' }, { h: 'Total billed', kind: 'money' }, { h: 'Marked paid', kind: 'money' }, { h: 'Marked not paid', kind: 'money' }, { h: 'Last invoice', kind: 'text' }],
+        title: 'Party-wise sales', file: 'party-wise', partyLinks: true, note: 'Click a customer to see their invoices. Total billed is after credit notes. Received and balance due follow the payments recorded (including part payments).',
+        cols: [{ h: 'Customer', kind: 'text' }, { h: 'Invoices', kind: 'int' }, { h: 'Total billed', kind: 'money' }, { h: 'Received', kind: 'money' }, { h: 'Balance due', kind: 'money' }, { h: 'Last invoice', kind: 'text' }],
         rows, foot: rows.length ? ['Total', rows.reduce((a, r) => a + r[1], 0), sum(2), sum(3), sum(4), ''] : null
       };
     }
@@ -3564,7 +3899,7 @@ function save() {
     const cols = [{ h: label, kind: 'text' }, { h: 'Invoices', kind: 'int' }, ...(showQty ? [{ h: 'Qty sold', kind: 'int' }] : []), { h: 'Taxable', kind: 'money' }, { h: 'GST', kind: 'money' }, { h: 'Total', kind: 'money' }, { h: 'Share %', kind: 'pct' }];
     return {
       title: `Sales by ${label.toLowerCase()}`, file: `sales-by-${reportGroup}`,
-      note: showQty ? 'The invoice count is the number of invoices the item appears on.' : 'Saved invoices only. Drafts and quotations are not counted.',
+      note: `${showQty ? 'The invoice count is the number of invoices the item appears on.' : 'Saved invoices only. Drafts, quotations and cancelled invoices are not counted.'}${agg.totals.creditNotes ? ` Credit notes in this period (${rs(round2(agg.totals.credited))}) are taken off${showQty ? ', and returned quantities off the quantity sold' : ''}.` : ''}`,
       cols,
       rows: rows.map(r => [r.label, r.count, ...(showQty ? [round2(r.qty)] : []), money(r.taxable), money(r.tax), money(r.total), round2(r.total / grand * 100)]),
       foot: rows.length ? ['Total', showQty ? '' : agg.totals.count, ...(showQty ? [''] : []), money(agg.totals.taxable), money(agg.totals.tax), money(agg.totals.total), 100] : null
@@ -3573,19 +3908,21 @@ function save() {
 
   const reportCell = (value, kind) => {
     if (value === null || value === undefined || value === '') return value === null ? '<span class="text-muted" title="Add a purchase price in Item Details">—</span>' : '';
-    if (kind === 'money') return rs(value);
+    if (kind === 'money') return value < 0 ? `−${rs(-value)}` : rs(value);
     if (kind === 'pct') return `${(+value).toFixed(1)}%`;
     return esc(String(value));
   };
 
   function reportTableHTML(ds) {
     const head = ds.cols.map(c => `<th class="${c.kind === 'text' ? '' : 'text-end'}">${esc(c.h)}</th>`).join('');
-    const body = ds.rows.length ? ds.rows.map((row, i) => `<tr><th scope="row" class="directory-row-number">${i + 1}</th>${row.map((v, ci) => {
+    const body = ds.rows.length ? ds.rows.map((row, i) => `<tr class="${ds.strong?.includes(i) ? 'rp-strong' : ''}"><th scope="row" class="directory-row-number">${i + 1}</th>${row.map((v, ci) => {
       const kind = ds.cols[ci].kind;
+      const statementIndex = ds.statementLinks && ci === 0 ? importedCustomers.findIndex(c => String(c.name || '').trim().toLowerCase() === String(v).trim().toLowerCase()) : -1;
+      if (statementIndex >= 0) return `<td><button type="button" class="btn btn-link p-0 report-party-link" data-customer-statement="${statementIndex}" title="See the statement">${esc(String(v))}</button></td>`;
       const text = ds.partyLinks && ci === 0 ? `<button type="button" class="btn btn-link p-0 report-party-link" data-report-party="${esc(String(v))}">${esc(String(v))}</button>` : (kind === 'money' && ci === row.length - 1 && ds.cols[ci].h === 'Total' ? `<strong>${reportCell(v, kind)}</strong>` : reportCell(v, kind));
       return `<td class="${kind === 'text' ? '' : 'text-end'}">${text}</td>`;
     }).join('')}</tr>`).join('')
-      : `<tr><td colspan="${ds.cols.length + 1}" class="customer-directory-empty">No saved invoices in this period yet.</td></tr>`;
+      : `<tr><td colspan="${ds.cols.length + 1}" class="customer-directory-empty">${esc(ds.empty || 'No saved invoices in this period yet.')}</td></tr>`;
     const foot = ds.foot ? `<tfoot><tr><th></th>${ds.foot.map((v, ci) => `<th class="${ds.cols[ci].kind === 'text' ? '' : 'text-end'}">${v === '' ? '' : ds.cols[ci].kind === 'text' ? esc(String(v)) : reportCell(v, ds.cols[ci].kind)}</th>`).join('')}</tr></tfoot>` : '';
     return `<div class="customer-directory-table-wrap"><table class="table table-sm table-striped table-hover table-bordered align-middle report-table"><thead><tr><th class="directory-row-number">#</th>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>`;
   }
@@ -3627,12 +3964,40 @@ function save() {
       const f = ds.foot || ['', 0, 0, 0, 0, 0];
       return [card('kpi-blue', 'Taxable Value', rs(f[1]), 'Sales before GST'), card('kpi-green', 'CGST + SGST', rs(round2(f[2] + f[3])), 'Sales within your state'), card('kpi-violet', 'IGST', rs(f[4]), 'Sales to other states'), card('kpi-rose', 'Total GST', rs(f[5]), `${t.count} saved invoice${t.count === 1 ? '' : 's'}`)].join('');
     }
+    if (reportType === 'receivables') {
+      const r = ds.receivables, top = r.people[0];
+      const n = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+      return [
+        card('kpi-amber', 'Total Owed', rs(r.totals.owed), r.totals.count ? `${n(r.totals.count, 'invoice')} not fully paid` : 'Every invoice is paid'),
+        card('kpi-rose', 'Overdue', rs(r.totals.overdue), r.totals.overdueCount ? `${n(r.totals.overdueCount, 'invoice')} past the due date` : 'Nothing is late'),
+        card('kpi-violet', 'Due in 7 Days', rs(r.totals.soon), r.totals.soonCount ? n(r.totals.soonCount, 'invoice') : 'Nothing due this week'),
+        card('kpi-blue', 'Customers Who Owe', String(r.people.length), top ? `Most: ${esc(top.name)}` : 'Nobody owes you')
+      ].join('');
+    }
+    if (reportType === 'pl') {
+      const p = ds.pl;
+      return [
+        card('kpi-blue', 'Sales (before GST)', rs(round2(p.sales)), `Gross profit ${rs(round2(p.gross))}`),
+        card('kpi-amber', 'Cost of Goods Sold', rs(round2(p.cogs)), p.uncosted ? `${p.uncosted} item${p.uncosted === 1 ? '' : 's'} without a purchase price` : 'Qty sold × purchase price'),
+        card('kpi-violet', 'Expenses', rs(round2(p.expenses)), 'Rent, salaries, bills and more'),
+        card(p.net >= 0 ? 'kpi-green' : 'kpi-rose', p.net >= 0 ? 'Net Profit' : 'Net Loss', rs(round2(Math.abs(p.net))), p.sales ? `${p.margin.toFixed(1)}% of sales` : 'No sales in this period')
+      ].join('');
+    }
+    if (reportType === 'gstpay') {
+      const g = ds.gstpay, o = g.out.cgst + g.out.sgst + g.out.igst, c = g.credit.cgst + g.credit.sgst + g.credit.igst, net = round2(o - c);
+      return [
+        card('kpi-blue', 'GST Collected', rs(round2(o)), 'On sales, after credit notes'),
+        card('kpi-violet', 'GST Credit (ITC)', rs(round2(c)), 'Purchase bills and expenses'),
+        card(net > 0 ? 'kpi-rose' : 'kpi-green', net > 0 ? 'GST To Pay' : 'Credit To Carry Forward', rs(Math.abs(net)), net > 0 ? 'Collected minus credit' : 'More credit than GST collected'),
+        card('kpi-amber', 'GST You Cannot Claim', rs(g.lost), g.lost ? 'Bills without the supplier\'s GSTIN' : 'Every GST bill has a GSTIN')
+      ].join('');
+    }
     if (reportType === 'profit') {
       const p = ds.profit;
       return [card('kpi-blue', 'Sales (before GST)', rs(round2(p.revenue)), 'Items with a purchase price'), card('kpi-amber', 'Cost', rs(round2(p.cost)), 'Qty sold × purchase price'), card(p.profit >= 0 ? 'kpi-green' : 'kpi-rose', 'Profit', rs(round2(p.profit)), p.profit >= 0 ? 'Sales minus cost' : 'A loss in this period'), card('kpi-violet', 'Margin', `${p.margin.toFixed(1)}%`, p.missing ? `${p.missing} item${p.missing === 1 ? '' : 's'} without a cost` : 'All items have a cost')].join('');
     }
     return [
-      card('kpi-blue', 'Total Sales', rs(t.total), `${t.count} saved invoice${t.count === 1 ? '' : 's'}`),
+      card('kpi-blue', 'Total Sales', rs(t.total), `${t.count} saved invoice${t.count === 1 ? '' : 's'}${agg.totals.creditNotes && !(reportType === 'party' && reportParty) ? ` · less ${rs(round2(agg.totals.credited))} credit notes` : ''}`),
       card('kpi-green', 'Taxable Value', rs(round2(t.taxable)), 'Sales before GST'),
       card('kpi-violet', 'GST Collected', rs(round2(t.tax)), 'CGST + SGST + IGST'),
       card('kpi-rose', 'Average Invoice', rs(t.count ? t.total / t.count : 0), t.count ? 'Per saved invoice' : 'No saved invoices')
@@ -3695,6 +4060,20 @@ function save() {
       tabs = `<div class="archive-tabs" role="tablist" aria-label="Group sales by">${tab('customer', 'By customer')}${tab('item', 'By item')}${tab('month', 'By month')}</div>`;
       extra = `${reportChartHTML(agg)}<div class="rp-two">${reportTopHTML(agg, 'customer', 'Top 5 customers')}${reportTopHTML(agg, 'item', 'Top 5 items')}</div>`;
     }
+    if (reportType === 'gstpay') {
+      const g = ds.gstpay, row = (l, a, cls = '') => `<tr class="${cls}"><th scope="row">${l}</th>${['cgst', 'sgst', 'igst'].map(k => `<td class="text-end">${reportCell(round2(a[k]), 'money')}</td>`).join('')}<td class="text-end"><b>${reportCell(round2(a.cgst + a.sgst + a.igst), 'money')}</b></td></tr>`;
+      const net = { cgst: g.out.cgst - g.credit.cgst, sgst: g.out.sgst - g.credit.sgst, igst: g.out.igst - g.credit.igst };
+      extra = `<div class="rp-card"><div class="rp-card-head"><strong>For the whole period, by tax</strong></div>
+        <div class="customer-directory-table-wrap"><table class="table table-sm align-middle rp-gst-heads"><thead><tr><th></th><th class="text-end">CGST</th><th class="text-end">SGST</th><th class="text-end">IGST</th><th class="text-end">Total</th></tr></thead>
+        <tbody>${row('GST collected on sales', g.out)}${row('Less: GST credit', { cgst: -g.credit.cgst, sgst: -g.credit.sgst, igst: -g.credit.igst })}${row('GST to pay', net, 'rp-strong')}</tbody></table></div>
+        <div class="form-text">In the GST return, IGST credit is used first, then CGST and SGST credit; the total to pay stays the same.</div></div>`;
+    }
+    if (reportType === 'pl') {
+      const p = ds.pl, max = Math.max(p.sales, 1), bar = (label, v, cls) => `<div class="pl-bar-row"><span class="pl-bar-label">${label}</span><div class="pl-bar-track"><div class="pl-bar ${cls}" style="width:${Math.max(0, Math.min(100, v / max * 100)).toFixed(1)}%"></div></div><span class="pl-bar-value">${rs(round2(v))}</span></div>`;
+      extra = `<div class="rp-card"><div class="rp-card-head"><strong>Where the money went</strong></div>
+        ${bar('Sales', p.sales, 'is-sales')}${bar('Cost of goods', p.cogs, 'is-cost')}${bar('Expenses', p.expenses, 'is-exp')}${bar(p.net >= 0 ? 'Net profit' : 'Net loss', Math.abs(p.net), p.net >= 0 ? 'is-profit' : 'is-loss')}</div>`;
+    }
+    if (reportType === 'receivables') extra = `<div class="rp-two rp-receivables">${receivablesAgeingHTML(ds.receivables)}${receivablesTopHTML(ds.receivables)}</div>`;
     if (reportType === 'party' && reportParty) back = '<button type="button" class="btn btn-sm btn-outline-secondary" data-report-party="">← All parties</button>';
     return `${extra}<div class="invoice-archive-heading">
         <div><strong>${esc(ds.title)}</strong>${ds.note ? `<div class="form-text">${esc(ds.note)}</div>` : ''}</div>
@@ -3705,7 +4084,7 @@ function save() {
   function reportsPageHTML() {
     const warn = invoiceCsvHandle ? '' : '<div class="alert alert-warning" role="status">Connect Database to load your saved invoices.</div>';
     const agg = reportAggregate(), ds = reportDataset(agg);
-    return `${warn}${reportFilterHTML()}${reportTypeTabsHTML()}
+    return `${warn}<div id="reportFilterWrap" ${reportType === 'receivables' ? 'hidden' : ''}>${reportFilterHTML()}</div>${reportTypeTabsHTML()}
       <div class="kpi-grid" id="reportKpis">${reportKpisHTML(agg, ds)}</div>
       <div id="reportBody">${reportBodyHTML(agg, ds)}</div>`;
   }
@@ -3715,6 +4094,8 @@ function save() {
     const kpis = $('#reportKpis'), body = $('#reportBody');
     if (kpis) kpis.innerHTML = reportKpisHTML(agg, ds);
     if (body) body.innerHTML = reportBodyHTML(agg, ds);
+    const filterWrap = $('#reportFilterWrap');
+    if (filterWrap) filterWrap.hidden = reportType === 'receivables';
     document.querySelectorAll('[data-report-type]').forEach(b => {
       b.classList.toggle('is-active', b.dataset.reportType === reportType);
       b.setAttribute('aria-selected', String(b.dataset.reportType === reportType));
@@ -3759,14 +4140,14 @@ function save() {
 
   function reportPdfHTML(ds) {
     const th = (c) => `<th style="border:1px solid #94a3b8;padding:5px 7px;background:#e2e8f0;text-align:${c.kind === 'text' ? 'left' : 'right'};font-size:11px">${esc(c.h)}</th>`;
-    const td = (v, c, bold) => `<td style="border:1px solid #cbd5e1;padding:4px 7px;text-align:${c.kind === 'text' ? 'left' : 'right'};font-size:11px;${bold ? 'font-weight:700;background:#f1f5f9' : ''}">${v === null ? '—' : v === '' || v === undefined ? '' : c.kind === 'money' ? esc(rs(v)) : c.kind === 'pct' ? `${(+v).toFixed(1)}%` : esc(String(v))}</td>`;
+    const td = (v, c, bold) => `<td style="border:1px solid #cbd5e1;padding:4px 7px;text-align:${c.kind === 'text' ? 'left' : 'right'};font-size:11px;${bold ? 'font-weight:700;background:#f1f5f9' : ''}">${v === null ? '—' : v === '' || v === undefined ? '' : c.kind === 'money' ? esc(v < 0 ? `−${rs(-v)}` : rs(v)) : c.kind === 'pct' ? `${(+v).toFixed(1)}%` : esc(String(v))}</td>`;
     const seller = (S.seller && S.seller.name) ? esc(S.seller.name) : 'InvoiceGen';
     return `<div style="font-family:Arial,Helvetica,sans-serif;color:#0f172a;padding:4px;width:100%;box-sizing:border-box;background:#fff">
       <div style="font-size:12px;color:#475569">${seller}</div>
       <h2 style="margin:2px 0 2px;font-size:20px">${esc(ds.title)}</h2>
-      <div style="font-size:11px;color:#475569;margin-bottom:10px">Period: ${esc(reportPeriodLabel())} · Created ${esc(dt(todayISO()))}</div>
+      <div style="font-size:11px;color:#475569;margin-bottom:10px">${ds.asOf ? `Money owed as of ${esc(dt(todayISO()))}` : `Period: ${esc(reportPeriodLabel())} · Created ${esc(dt(todayISO()))}`}</div>
       <table style="border-collapse:collapse;width:100%;table-layout:auto"><thead><tr><th style="border:1px solid #94a3b8;padding:5px 7px;background:#e2e8f0;font-size:11px;text-align:left">#</th>${ds.cols.map(th).join('')}</tr></thead>
-      <tbody>${ds.rows.map((r, i) => `<tr><td style="border:1px solid #cbd5e1;padding:4px 7px;font-size:11px">${i + 1}</td>${r.map((v, ci) => td(v, ds.cols[ci])).join('')}</tr>`).join('')}
+      <tbody>${ds.rows.map((r, i) => `<tr><td style="border:1px solid #cbd5e1;padding:4px 7px;font-size:11px">${i + 1}</td>${r.map((v, ci) => td(v, ds.cols[ci], ds.strong?.includes(i))).join('')}</tr>`).join('')}
       ${ds.foot ? `<tr><td style="border:1px solid #cbd5e1;background:#f1f5f9"></td>${ds.foot.map((v, ci) => td(v, ds.cols[ci], true)).join('')}</tr>` : ''}</tbody></table>
       ${ds.note ? `<div style="font-size:10px;color:#64748b;margin-top:8px">${esc(ds.note)}</div>` : ''}</div>`;
   }
@@ -3779,7 +4160,7 @@ function save() {
     try {
       const job = html2pdf().set({
         margin: [8, 8, 8, 8], filename: exportFileName(ds, 'pdf'), image: { type: 'jpeg', quality: 0.95 },
-        html2canvas: { scale: 2, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: ds.cols.length > 5 ? 'landscape' : 'portrait' },
+        html2canvas: { scale: 2, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 }, jsPDF: { unit: 'mm', format: 'a4', orientation: ds.cols.length > 5 ? 'landscape' : 'portrait' },
         pagebreak: { mode: ['css', 'legacy'] }
       }).from(holder.firstElementChild);
       if (asBlob) return await job.outputPdf('blob');
@@ -3817,13 +4198,16 @@ function save() {
     const bounds = archiveRangeBounds();
     const inRange = archivedInvoices.filter(invoice => inDateRange(invoice, bounds));
     const saved = inRange.filter(invoice => invoiceKind(invoice) === 'saved');
+    const notesInRange = inRange.filter(invoice => invoiceKind(invoice) === 'creditnote');
+    const creditedInRange = sumTotals(notesInRange);
     const rangeLabel = (ARCHIVE_RANGES.find(([value]) => value === archiveRange) || [])[1] || 'All time';
 
     // This-month vs last-month always compares calendar months, independent of the selected period.
     const allSaved = archivedInvoices.filter(invoice => invoiceKind(invoice) === 'saved');
     const thisMonth = allSaved.filter(invoice => inDateRange(invoice, monthBounds(0)));
     const lastMonth = allSaved.filter(invoice => inDateRange(invoice, monthBounds(-1)));
-    const thisTotal = sumTotals(thisMonth), lastTotal = sumTotals(lastMonth);
+    const allNotes = archivedInvoices.filter(invoice => invoiceKind(invoice) === 'creditnote');
+    const thisTotal = sumTotals(thisMonth) - sumTotals(allNotes.filter(n => inDateRange(n, monthBounds(0)))), lastTotal = sumTotals(lastMonth) - sumTotals(allNotes.filter(n => inDateRange(n, monthBounds(-1))));
     let trend = '<span class="kpi-trend is-flat">No sales last month to compare</span>';
     if (lastTotal > 0) {
       const pct = (thisTotal - lastTotal) / lastTotal * 100;
@@ -3842,8 +4226,20 @@ function save() {
       entry.count += 1;
       byCustomer.set(key, entry);
     });
+    notesInRange.forEach(note => { const entry = byCustomer.get(String(note.customerName || '').trim().toLowerCase()); if (entry) entry.total -= +note.total || 0; });
     const top = [...byCustomer.values()].sort((a, b) => b.total - a.total)[0];
 
+    // Money owed: saved invoices not paid or part paid (in the selected period). Clicking it shows just those.
+    const owing = saved.map(invoice => invoicePaymentState(invoice)).filter(info => info.due > 0);
+    const overdueCount = saved.filter(invoice => invoiceDueInfo(invoice).overdue).length;
+    const owedTotal = owing.reduce((sum, info) => sum + info.due, 0);
+    const owedSelected = archiveTab === 'saved' && archivePayFilter === 'due';
+    const owedCard = `<button type="button" class="kpi-card kpi-amber is-clickable ${owedSelected ? 'is-selected' : ''}" data-invoice-pay-kpi aria-pressed="${owedSelected}" title="${owedSelected ? 'Show all saved invoices again' : 'Show the invoices not paid or part paid'}">
+        <span class="kpi-label">Money Owed</span>
+        <span class="kpi-value">${rs(owedTotal)}</span>
+        <span class="kpi-sub">${owing.length ? `${owing.length} invoice${owing.length === 1 ? '' : 's'} not paid or part paid` : 'Every invoice is paid'}</span>
+        ${overdueCount ? `<span class="kpi-overdue" data-invoice-overdue-kpi role="link" title="Show only the overdue invoices">${overdueCount} overdue</span>` : ''}
+      </button>`;
     const card = (cls, label, value, sub, attrs = '') => `<${attrs ? 'button type="button"' : 'div'} class="kpi-card ${cls}" ${attrs}>
         <span class="kpi-label">${label}</span>
         <span class="kpi-value">${value}</span>
@@ -3851,10 +4247,11 @@ function save() {
       </${attrs ? 'button' : 'div'}>`;
 
     return [
-      card('kpi-blue', 'Total Invoiced', rs(sumTotals(saved)), `${saved.length} saved invoice${saved.length === 1 ? '' : 's'} · ${esc(rangeLabel)}`),
+      card('kpi-blue', 'Total Invoiced', rs(sumTotals(saved) - creditedInRange), `${saved.length} saved invoice${saved.length === 1 ? '' : 's'} · ${esc(rangeLabel)}${creditedInRange ? ` · less ${rs(creditedInRange)} credit notes` : ''}`),
       card('kpi-green', "This Month's Sales", rs(thisTotal), `${trend}`),
       card('kpi-violet', 'Average Invoice Value', rs(saved.length ? sumTotals(saved) / saved.length : 0), saved.length ? 'Per saved invoice' : 'No saved invoices'),
-      card('kpi-rose', 'Top Customer', top ? esc(top.name) : '—', top ? `${rs(top.total)} · ${top.count} invoice${top.count === 1 ? '' : 's'}` : 'No customer data yet')
+      card('kpi-rose', 'Top Customer', top ? esc(top.name) : '—', top ? `${rs(top.total)} · ${top.count} invoice${top.count === 1 ? '' : 's'}` : 'No customer data yet'),
+      owedCard
     ].join('');
   }
 
@@ -3868,9 +4265,10 @@ function save() {
 
   function invoiceArchiveTabsHTML() {
     const bounds = archiveRangeBounds();
-    const count = status => archivedInvoices.filter(invoice => invoiceKind(invoice) === status && inDateRange(invoice, bounds)).length;
+    const inTab = (invoice, tabKey) => invoiceKind(invoice) === tabKey || (tabKey === 'saved' && invoiceKind(invoice) === 'cancelled');
+    const count = status => archivedInvoices.filter(invoice => inTab(invoice, status) && inDateRange(invoice, bounds)).length;
     const tab = (key, label) => `<button type="button" class="archive-tab ${archiveTab === key ? 'is-active' : ''}" role="tab" aria-selected="${archiveTab === key}" data-archive-tab="${key}">${label}<span class="archive-tab-count">${count(key)}</span></button>`;
-    return `<div class="archive-tabs" role="tablist" aria-label="Invoice type">${tab('saved', 'Saved Invoices')}${tab('draft', 'Draft Invoices')}${tab('quotation', 'Quotations')}</div>`;
+    return `<div class="archive-tabs" role="tablist" aria-label="Invoice type">${tab('saved', 'Saved Invoices')}${tab('draft', 'Draft Invoices')}${tab('quotation', 'Quotations')}${tab('creditnote', 'Credit Notes')}</div>`;
   }
 
   /* ---------- saved-invoice check: invoices saved before the fixes for the test report ----------
@@ -3924,8 +4322,8 @@ function save() {
       <div id="invoiceArchiveCheck">${savedInvoiceCheckHTML()}</div>
       <div class="invoice-archive-heading">
         <div>
-          <strong>${archiveTab === 'draft' ? 'Draft invoices' : archiveTab === 'quotation' ? 'Quotations' : 'Saved invoices'}</strong>
-          <div class="form-text">${archiveTab === 'quotation' ? 'Search by quotation number (for example QTN/25-26/001) or customer name.' : 'Search by invoice number (for example INV/25-26/0001) or customer name.'}</div>
+          <strong>${archiveTab === 'draft' ? 'Draft invoices' : archiveTab === 'quotation' ? 'Quotations' : archiveTab === 'creditnote' ? 'Credit notes' : 'Saved invoices'}</strong>
+          <div class="form-text">${archiveTab === 'creditnote' ? 'A credit note reduces a saved invoice: goods returned, a wrong rate, or a discount after the sale.' : archiveTab === 'quotation' ? 'Search by quotation number (for example QTN/25-26/001) or customer name.' : 'Search by invoice number (for example INV/25-26/0001) or customer name.'}</div>
         </div>
         <div class="customer-directory-tools">
           <label class="visually-hidden" for="invoiceArchiveSearch">Search invoices</label>
@@ -3933,6 +4331,8 @@ function save() {
             <input class="form-control form-control-sm invoice-archive-search" id="invoiceArchiveSearch" type="search" data-invoice-search value="${esc(archiveSearch)}" placeholder="Type invoice number or customer name">
             <svg class="directory-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg>
           </div>
+          ${archiveTab === 'creditnote' ? '<button type="button" class="btn btn-primary directory-add-btn" data-credit-note-new="">+ Credit note</button>' : ''}
+          ${archiveTab === 'saved' ? `<select class="form-select form-select-sm customer-filter-select invoice-pay-filter" data-invoice-pay-filter aria-label="Payment status">${ARCHIVE_PAY_FILTERS.map(([value, label]) => `<option value="${value}" ${archivePayFilter === value ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}
         </div>
       </div>
       <div id="invoiceArchiveStatus" class="customer-import-status" role="status" aria-live="polite"></div>
@@ -3940,6 +4340,8 @@ function save() {
   }
 
   const INVOICE_SORT_VALUES = {
+    payment: r => paymentSortValue(r.invoice),   // most owed first
+    balance: r => balanceSortValue(r.invoice),
     invoiceNo: r => String(r.invoice.invoiceNo || '').toLowerCase(),
     customerName: r => String(r.invoice.customerName || '').toLowerCase(),
     total: r => +r.invoice.total || 0,
@@ -3950,21 +4352,33 @@ function save() {
     const query = archiveSearch.trim().toLowerCase();
     const bounds = archiveRangeBounds();
     const filtered = archivedInvoices.map((invoice, index) => ({ invoice, index }))
-      .filter(({ invoice }) => invoiceKind(invoice) === archiveTab)
+      .filter(({ invoice }) => invoiceKind(invoice) === archiveTab || (archiveTab === 'saved' && invoiceKind(invoice) === 'cancelled'))
       .filter(({ invoice }) => inDateRange(invoice, bounds))
       .filter(({ invoice }) => !query
         || invoice.invoiceNo.toLowerCase().includes(query)
-        || invoice.customerName.toLowerCase().includes(query));
-    applyTableSort('invoice', filtered, INVOICE_SORT_VALUES);
+        || invoice.customerName.toLowerCase().includes(query))
+      .filter(({ invoice }) => {
+        if (archiveTab !== 'saved' || archivePayFilter === 'all') return true;
+        if (archivePayFilter === 'cancelled' || invoice.status === 'cancelled') return archivePayFilter === 'cancelled' && invoice.status === 'cancelled';
+        const state = invoicePaymentState(invoice).state;
+        if (archivePayFilter === 'overdue') return invoiceDueInfo(invoice).overdue;
+        if (archivePayFilter === 'paid') return state === 'paid' || state === 'credited';
+        return archivePayFilter === 'due' ? state !== 'paid' && state !== 'credited' : state === archivePayFilter;
+      });
+    // No column chosen: the newest first (invoices.csv keeps them oldest first, so a new invoice is the last row there).
+    if (!tableSort.invoice.key) filtered.sort((a, b) => b.index - a.index);
+    else applyTableSort('invoice', filtered, INVOICE_SORT_VALUES);
     const pagination = directoryPagination.invoice;
     pagination.page = Math.min(pagination.page, Math.max(1, Math.ceil(filtered.length / pagination.pageSize)));
     const startIndex = (pagination.page - 1) * pagination.pageSize;
+    const showPayment = archiveTab === 'saved';   // drafts and quotations have no payment status
     const rows = filtered.length
       ? filtered.slice(startIndex, startIndex + pagination.pageSize).map(({ invoice, index }, position) => `<tr>
           <th scope="row" class="directory-row-number">${startIndex + position + 1}</th>
-          <td class="invoice-number-cell">${displayInvoiceNo(invoice)}${invoice.status === 'quotation' && invoice.snapshot?.convertedTo ? ` <span class="badge text-bg-success" title="Converted to invoice ${esc(invoice.snapshot.convertedTo)}">Invoiced</span>` : ''}</td>
+          <td class="invoice-number-cell">${displayInvoiceNo(invoice)}${invoice.status === 'quotation' && invoice.snapshot?.convertedTo ? ` <span class="badge text-bg-success" title="Converted to invoice ${esc(invoice.snapshot.convertedTo)}">Invoiced</span>` : ''}${invoice.status === 'cancelled' ? '<div class="cn-against">Cancelled</div>' : ''}${invoice.status === 'creditnote' ? `<div class="cn-against">Against ${esc(invoice.snapshot?.creditNote?.against || '')}</div><div class="cn-against cn-reason">${esc(invoice.snapshot?.creditNote?.reasonText || '')}</div>` : ''}</td>
           <td>${esc(invoice.customerName)}</td>
-          <td>${rs(invoice.total)}</td>
+          <td>${invoice.status === 'cancelled' ? `<s class="text-muted">${rs(invoice.total)}</s>` : rs(invoice.total)}</td>
+          ${showPayment ? `<td class="invoice-payment-cell"><div class="pay-cell">${paymentCellHTML(invoice, index)}</div></td><td class="invoice-balance-cell">${balanceCellHTML(invoice)}</td>` : ''}
           <td class="invoice-date-cell">${esc(dt(invoice.invoiceDate))}</td>
           <td class="directory-row-actions">
             <div class="invoice-archive-actions">
@@ -3974,18 +4388,19 @@ function save() {
             </div>
           </td>
         </tr>`).join('')
-      : `<tr><td colspan="6" class="customer-directory-empty">${query || archiveRange !== 'all' ? 'No invoices match your search or selected period.' : archiveTab === 'draft' ? 'No draft invoices yet. Use Invoice Actions, then Save as Draft on the invoice page.' : archiveTab === 'quotation' ? 'No quotations yet. Turn on the Quotation switch on the Generate Invoice page, then save.' : 'No invoices saved yet. Use Invoice Actions, then Save & Print Invoice on the invoice page.'}</td></tr>`;
+      : `<tr><td colspan="${showPayment ? 8 : 6}" class="customer-directory-empty">${archiveTab === 'saved' && archivePayFilter !== 'all' && !query ? (archivePayFilter === 'overdue' ? 'No overdue invoices in this period.' : archivePayFilter === 'due' || archivePayFilter === 'notpaid' ? 'No unpaid invoices in this period. Everything is paid.' : 'No invoices with this payment status in this period.') : query || archiveRange !== 'all' ? 'No invoices match your search or selected period.' : archiveTab === 'draft' ? 'No draft invoices yet. Use Invoice Actions, then Save as Draft on the invoice page.' : archiveTab === 'quotation' ? 'No quotations yet. Turn on the Quotation switch on the Generate Invoice page, then save.' : archiveTab === 'creditnote' ? 'No credit notes yet. Use + Credit note, or open a saved invoice and choose Credit note.' : 'No invoices saved yet. Use Invoice Actions, then Save & Print Invoice on the invoice page.'}</td></tr>`;
     return `<div class="customer-directory-table-wrap">
-      <table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table invoice-archive-table">
+      <table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table invoice-archive-table ${showPayment ? 'has-payment' : ''} ${archiveTab === 'creditnote' ? 'is-creditnote' : ''}">
         <colgroup>
           <col class="invoice-row-number-column">
           <col class="invoice-number-column">
           <col class="invoice-customer-column">
           <col class="invoice-total-column">
+          ${showPayment ? '<col class="invoice-payment-column"><col class="invoice-balance-column">' : ''}
           <col class="invoice-date-column">
           <col class="invoice-actions-column">
         </colgroup>
-        <thead class="table-light"><tr><th scope="col">#</th>${sortHeader('invoice', 'invoiceNo', archiveTab === 'quotation' ? 'Quotation No.' : 'Invoice No.')}${sortHeader('invoice', 'customerName', 'Customer Name')}${sortHeader('invoice', 'total', 'Total Amount')}${sortHeader('invoice', 'invoiceDate', archiveTab === 'quotation' ? 'Quotation Date' : 'Invoice Date')}<th scope="col">Actions</th></tr></thead>
+        <thead class="table-light"><tr><th scope="col">#</th>${sortHeader('invoice', 'invoiceNo', archiveTab === 'quotation' ? 'Quotation No.' : archiveTab === 'creditnote' ? 'Credit Note No.' : 'Invoice No.')}${sortHeader('invoice', 'customerName', 'Customer Name')}${sortHeader('invoice', 'total', 'Total Amount')}${showPayment ? sortHeader('invoice', 'payment', 'Payment') + sortHeader('invoice', 'balance', 'Balance due') : ''}${sortHeader('invoice', 'invoiceDate', archiveTab === 'quotation' ? 'Quotation Date' : archiveTab === 'creditnote' ? 'Credit Note Date' : 'Invoice Date')}<th scope="col">Actions</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
@@ -4015,6 +4430,17 @@ function save() {
       status.classList.add('text-danger');
       status.textContent = `${problem} The ${docWord} was not saved.`;
       return false;
+    }
+
+    if (!isQuote && !isDraftSave && S.watermark === 'partpaid') {
+      const received = partPaidAmount();
+      if (!(received > 0)) {
+        status.classList.add('text-danger');
+        status.textContent = 'Enter the amount received (beside Part paid), or choose Not paid. The invoice was not saved.';
+        $('[data-part-amount]')?.focus();
+        return false;
+      }
+      if (received >= money2(calc().total - currentCreditApplied())) { S.watermark = 'paid'; save(); }   // all of it was received (after the customer's credit)
     }
 
     if (!isDraftSave && !S.meta.pos) syncPlaceOfSupply();
@@ -4061,16 +4487,40 @@ function save() {
     const existingIndex = archivedInvoices.findIndex(matchesInvoiceNo);
     const isOverride = existingIndex !== -1;
     const existingWasDraft = isOverride && isQuote && archivedInvoices[existingIndex].status === 'quotation';
+    if (isOverride && !isQuote) {
+      const existing = archivedInvoices[existingIndex];
+      const notes = existing.status === 'saved' ? creditNotesFor(invoiceNo) : [];
+      const stop = existing.status === 'cancelled'
+        ? `Invoice ${invoiceNo} is cancelled, so its number cannot be used again. Start a new invoice.`
+        : existing.status === 'creditnote' ? `${invoiceNo} is a credit note number. Use a different invoice number.`
+          : notes.length ? `Invoice ${invoiceNo} has credit note${notes.length === 1 ? '' : 's'} ${notes.map(n => n.invoiceNo).join(', ')}, so it cannot be changed. Make another credit note for any further correction.` : '';
+      if (stop) {
+        status.classList.add('text-danger');
+        status.textContent = stop;
+        return false;
+      }
+    }
     // Replacing a finalised (saved) invoice needs confirmation; saving a quotation over itself does not.
-    if (isOverride && !existingWasDraft && !await confirmInvoiceOverride(invoiceNo, invoiceStatus)) return false;
+    if (isOverride && !existingWasDraft && !await confirmInvoiceOverride(invoiceNo, invoiceStatus, existingIndex)) return false;
     const record = {
       invoiceNo,
       customerName: String(S.customer.name || '').trim(),
       total: calc().total,
       invoiceDate: String(S.meta.date || ''),
       status: invoiceStatus,
-      snapshot: { ...structuredClone(S), paper: invoicePaper() }
+      snapshot: { ...structuredClone(S), paper: invoicePaper(), ...(!isQuote && (S.watermark === 'paid' || S.watermark === 'partpaid') ? { payMode: S.payMode || defaultPayMode() } : {}), ...(!isQuote && S.watermark === 'partpaid' ? { paidAmount: partPaidAmount() } : {}), ...(!isQuote && invoiceStatus === 'saved' && currentCreditApplied() > 0 ? { creditUsed: currentCreditApplied() } : { creditUsed: 0 }) }
     };
+    delete record.snapshot.history;
+    if (isOverride && !isQuote && archivedInvoices[existingIndex].status === 'saved') {
+      // The issued invoice is kept as an earlier version (pictures are not copied; they come from the current one).
+      const old = archivedInvoices[existingIndex];
+      const oldSnap = structuredClone(old.snapshot || {});
+      const history = Array.isArray(oldSnap.history) ? oldSnap.history : [];
+      delete oldSnap.history;
+      if (oldSnap.seller) delete oldSnap.seller.logo;
+      if (oldSnap.sign) delete oldSnap.sign.sig;
+      record.snapshot.history = [...history, { replacedAt: new Date().toISOString(), total: old.total, invoiceDate: old.invoiceDate, customerName: old.customerName, snapshot: oldSnap }].slice(-10);
+    }
     const updatedArchive = archivedInvoices.filter(invoice => !matchesInvoiceNo(invoice));
     if (isOverride) updatedArchive.splice(Math.min(existingIndex, updatedArchive.length), 0, record);
     else updatedArchive.push(record);
@@ -4081,6 +4531,9 @@ function save() {
     try {
       await persistInvoiceArchive(updatedArchive);
       noteInvoiceNumberUsed(invoiceNo);
+      if (!isQuote && invoiceStatus === 'saved') {   // "Paid" records the payment; "Not paid" takes the automatic one away
+        try { await syncAutoPayment(record); render(); } catch (error) { console.error('The invoice was saved, but its payment could not be recorded.', error); showToast(`Invoice ${invoiceNo} was saved, but its payment could not be recorded: ${error.message}`, { type: 'error' }); }
+      }
       if (isQuote) {
         showInvoiceToast(`Quotation ${invoiceNo} was saved.`);
       } else if (isOverride) {
@@ -4098,10 +4551,20 @@ function save() {
     }
   }
 
-  function confirmInvoiceOverride(invoiceNo, status = 'saved') {
-    $('#invoiceOverrideMessage').textContent = status === 'draft'
-      ? `Invoice ${invoiceNo} is already saved. Saving it as a draft will replace the saved invoice with the current details and move it to the Draft tab. Continue?`
-      : `Invoice ${invoiceNo} is already saved. Do you want to override the previously saved invoice with the current details?`;
+  let overrideExistingIndex = -1;
+  function confirmInvoiceOverride(invoiceNo, status = 'saved', existingIndex = -1) {
+    const issued = archivedInvoices[existingIndex]?.status === 'saved';
+    overrideExistingIndex = issued ? existingIndex : -1;
+    $('#btnOverrideToCreditNote').hidden = !issued;
+    $('#invoiceOverrideTitle').textContent = issued ? 'Change an issued invoice?' : 'Override saved invoice?';
+    $('#btnConfirmInvoiceOverride').textContent = issued ? 'Save over it anyway' : 'Yes, Override';
+    $('#invoiceOverrideMessage').innerHTML = status === 'draft'
+      ? `Invoice ${esc(invoiceNo)} is already saved. Saving it as a draft will replace the saved invoice with the current details and move it to the Draft tab. Continue?`
+      : issued
+        ? `<p>Invoice <b>${esc(invoiceNo)}</b> is already saved. Once an invoice is given to the customer, GST rules expect a correction to be made with a <b>credit note</b>, not by changing the invoice.</p>
+           <ul class="override-list"><li>Goods returned, a wrong rate, or a discount after the sale: make a <b>credit note</b>.</li><li>Saved by mistake: <b>cancel</b> the invoice (View, then Cancel invoice).</li></ul>
+           <p class="mb-0 text-muted small">If you save over it anyway, the earlier version is kept. You can see it from View All Invoices → View.</p>`
+        : `Invoice ${esc(invoiceNo)} is already saved. Do you want to override the previously saved invoice with the current details?`;
     return new Promise(resolve => {
       pendingInvoiceOverrideResolve = resolve;
       bootstrap.Modal.getOrCreateInstance($('#invoiceOverrideModal')).show();
@@ -4352,13 +4815,13 @@ function save() {
   function profileCsvContent(kind, profiles) {
     const quote = value => `"${csvSafeText(value).replace(/"/g, '""')}"`;
     const headers = kind === 'seller'
-      ? ['name', 'gstin', 'address', 'mobile', 'email', 'state', 'logo']
+      ? ['name', 'gstin', 'address', 'mobile', 'email', 'state', 'logo', 'signature', 'signature_name']
       : kind === 'bank'
         ? ['bank', 'account', 'ifsc', 'branch', 'upi', 'include_invoice_total']
         : ['set_name', 'term'];
     const rows = [];
     profiles.forEach(profile => {
-      if (kind === 'seller') rows.push([profile.name, profile.gstin, profile.addr, profile.mobile, profile.email, profile.state, profile.logo || '']);
+      if (kind === 'seller') rows.push([profile.name, profile.gstin, profile.addr, profile.mobile, profile.email, profile.state, profile.logo || '', profile.sig || '', profile.signName || '']);
       else if (kind === 'bank') rows.push([profile.bank, profile.acc, profile.ifsc, profile.branch, profile.upi, profile.qrAmt ? 'true' : 'false']);
       else profile.terms.forEach(term => rows.push([profile.profileName, term]));
     });
@@ -4377,16 +4840,23 @@ function save() {
       return index;
     };
     const optionalColumn = (...aliases) => column(...aliases);
+    // The example row(s) of the downloaded template start with "EXAMPLE" and are never imported.
+    const withoutExamples = (list, nameOf) => {
+      const kept = list.filter(p => !/^example\b/i.test(String(nameOf(p) || '')));
+      if (!kept.length && list.length) throw new Error('The file only has the example row. Add your own details below it (or replace it), then import again.');
+      return kept;
+    };
     if (kind === 'seller') {
       const cols = {
         name: requiredColumn('name', 'businessname'), gstin: optionalColumn('gstin'),
         addr: requiredColumn('address', 'addr', 'billingaddress'), mobile: optionalColumn('mobile', 'phone'),
-        email: optionalColumn('email'), state: optionalColumn('state', 'sellerstate'), logo: optionalColumn('logo', 'logourl', 'logopath')
+        email: optionalColumn('email'), state: optionalColumn('state', 'sellerstate'), logo: optionalColumn('logo', 'logourl', 'logopath'),
+        sig: optionalColumn('signature', 'sig', 'signatureimage'), signName: optionalColumn('signaturename', 'signname', 'namebelowsignature', 'nameshownbelowsignature')
       };
-      const profiles = rows.slice(1).filter(row => row.some(value => value.trim())).map(row => normalizeProfile('seller', Object.fromEntries(
+      const profiles = withoutExamples(rows.slice(1).filter(row => row.some(value => value.trim())).map(row => normalizeProfile('seller', Object.fromEntries(
         Object.entries(cols).map(([key, index]) => [key, index < 0 ? '' : row[index] || ''])
-      )));
-      const invalidProfile = profiles.map(profile => validateProfile('seller', profile)).find(Boolean);
+      ))), p => p.name);
+      const invalidProfile = profiles.map(profile => { const problem = validateProfile('seller', profile, { forForm: true }); return problem ? `${profile.name || 'A row without a business name'}: ${problem}` : ''; }).find(Boolean);
       if (invalidProfile) throw new Error(invalidProfile);
       return profiles;
     }
@@ -4394,12 +4864,12 @@ function save() {
       const cols = {
         bank: requiredColumn('bank', 'bankname'),
         acc: optionalColumn('account', 'accountnumber', 'acc'), ifsc: optionalColumn('ifsc'),
-        branch: optionalColumn('branch'), upi: optionalColumn('upi', 'upiid'), qrAmt: optionalColumn('includeinvoicetotal', 'qramt', 'includeamount')
+        branch: optionalColumn('branch'), upi: optionalColumn('upi', 'upiid'), qrAmt: optionalColumn('includeinvoicetotal', 'includeinvoicetotalinqr', 'qramt', 'includeamount')
       };
-      const profiles = rows.slice(1).filter(row => row.some(value => value.trim())).map(row => normalizeProfile('bank', Object.fromEntries(
+      const profiles = withoutExamples(rows.slice(1).filter(row => row.some(value => value.trim())).map(row => normalizeProfile('bank', Object.fromEntries(
         Object.entries(cols).map(([key, index]) => [key, index < 0 ? '' : key === 'qrAmt' ? /^(true|yes|1)$/i.test(row[index] || '') : row[index] || ''])
-      )));
-      const invalidProfile = profiles.map(profile => validateProfile('bank', profile)).find(Boolean);
+      ))), p => p.bank);
+      const invalidProfile = profiles.map(profile => { const problem = validateProfile('bank', profile, { forForm: true }); return problem ? `${profile.bank || 'A row without a bank name'}: ${problem}` : ''; }).find(Boolean);
       if (invalidProfile) throw new Error(invalidProfile);
       return profiles;
     }
@@ -4414,7 +4884,7 @@ function save() {
       if (!grouped.has(name.toLowerCase())) grouped.set(name.toLowerCase(), { profileName: name, terms: [] });
       grouped.get(name.toLowerCase()).terms.push(term);
     });
-    const profiles = [...grouped.values()].map(profile => normalizeProfile('terms', profile));
+    const profiles = withoutExamples([...grouped.values()].map(profile => normalizeProfile('terms', profile)), p => p.profileName);
     const invalidProfile = profiles.map(profile => validateProfile('terms', profile)).find(Boolean);
     if (invalidProfile) throw new Error(invalidProfile);
     return profiles;
@@ -4435,6 +4905,16 @@ function save() {
     const title = kind === 'seller' ? 'seller profile' : kind === 'bank' ? 'bank profile' : 'terms set';
     const plural = kind === 'seller' ? 'seller profiles' : kind === 'bank' ? 'bank profiles' : 'terms sets';
     const options = fields;
+    // Seller Info, Bank & UPI and Terms: the add form opens in a drawer from the right (button above the table)
+    const drawerIntro = kind === 'seller' ? 'Your business name and address appear at the top of every invoice.'
+      : kind === 'bank' ? 'Printed on your invoices so customers know how to pay you.'
+        : 'Printed at the bottom of your invoices. Write one term per line.';
+    const drawerField = field => {
+      const [key, label, type] = field;
+      if (type === 'file') return pictureFieldHTML(key, label, '');
+      if (type === 'checkbox') return `<label class="form-check profile-drawer-check" data-field="${key}">${fieldInput(field, '', false)}<span class="form-check-label">${esc(label)}</span></label>`;
+      return `<label class="customer-drawer-field ${type === 'textarea' ? 'profile-drawer-wide' : ''}" data-field="${key}">${esc(label)}${fieldInput(field, kind === 'terms' && key === 'terms' ? [] : '', false)}</label>`;
+    };
     const fieldInput = ([key, label, type, required], value = '', editing = false) => {
       const attrs = `${required ? 'required' : ''} aria-label="${esc(label)}"`;
       const placeholders = {
@@ -4448,6 +4928,7 @@ function save() {
         ifsc: 'Enter IFSC code',
         branch: 'Enter bank branch',
         upi: 'Enter UPI ID',
+        signName: 'Leave empty to use the business name',
         profileName: 'Enter a name for this set',
         terms: 'Enter one term or condition per line'
       };
@@ -4455,11 +4936,11 @@ function save() {
       if (type === 'textarea') return `<textarea class="form-control" name="${key}" rows="3" placeholder="${placeholders[key]}" ${editing ? `data-profile-edit-field="${key}"` : ''} ${attrs}>${esc(Array.isArray(value) ? value.join('\n') : value)}</textarea>`;
       if (type === 'state') return `<select class="form-select form-select-sm" name="${key}" ${editing ? `data-profile-edit-field="${key}"` : ''} ${attrs}>${stateOpts(value)}</select>`;
       if (type === 'file') return `<input class="form-control form-control-sm" type="file" accept="image/*" name="${key}" title="Choose an image file" ${editing ? `data-profile-edit-field="${key}"` : ''} ${attrs}>${editing && value ? '<small class="form-text">Current image kept unless replaced.</small>' : ''}`;
-      return `<input class="form-control form-control-sm" type="${type}" name="${key}" value="${esc(value)}" placeholder="${placeholders[key] || `Enter ${label.toLowerCase()}`}" ${editing ? `data-profile-edit-field="${key}"` : ''} ${attrs}>`;
+      return `<input class="form-control form-control-sm" type="${type === 'email' ? 'text' : type}"${type === 'email' ? ' inputmode="email"' : ''} name="${key}" value="${esc(value)}" placeholder="${placeholders[key] || `Enter ${label.toLowerCase()}`}" ${editing ? `data-profile-edit-field="${key}"` : ''} ${attrs}>`;
     };
     const renderRow = (profile, index) => {
       const cells = kind === 'seller'
-        ? `<td>${esc(profile.name)}</td><td>${esc(profile.gstin)}</td><td>${esc(profile.addr)}</td><td>${esc(profile.mobile)}</td><td>${esc(profile.email)}</td><td>${esc(profile.state)}</td><td>${profile.logo ? 'Set' : ''}</td>`
+        ? `<td>${esc(profile.name)}</td><td>${esc(profile.gstin)}</td><td>${esc(profile.addr)}</td><td>${esc(profile.mobile)}</td><td>${esc(profile.email)}</td><td>${esc(profile.state)}</td><td>${profile.logo ? 'Set' : ''}</td><td>${profile.sig ? 'Set' : ''}</td>`
         : kind === 'bank'
           ? `<td>${esc(profile.bank)}</td><td>${esc(profile.acc)}</td><td>${esc(profile.ifsc)}</td><td>${esc(profile.branch)}</td><td>${esc(profile.upi)}</td><td>${profile.qrAmt ? 'Yes' : 'No'}</td>`
           : `<td>${esc(profile.profileName)}</td><td colspan="2">${profile.terms.map((term, termIndex) => `${termIndex + 1}. ${esc(term)}`).join('<br>')}</td>`;
@@ -4469,14 +4950,14 @@ function save() {
     };
     const sh = (key, label) => sortHeader(kind, key, label);
     const columns = kind === 'seller'
-      ? `<th scope="col">#</th>${sh('name', 'Business name')}${sh('gstin', 'GSTIN')}${sh('addr', 'Address')}${sh('mobile', 'Mobile')}${sh('email', 'Email')}${sh('state', 'State')}${sh('logo', 'Logo')}<th>Actions</th>`
+      ? `<th scope="col">#</th>${sh('name', 'Business name')}${sh('gstin', 'GSTIN')}${sh('addr', 'Address')}${sh('mobile', 'Mobile')}${sh('email', 'Email')}${sh('state', 'State')}${sh('logo', 'Logo')}${sh('sig', 'Signature')}<th>Actions</th>`
       : kind === 'bank'
         ? `<th scope="col">#</th>${sh('bank', 'Bank')}${sh('acc', 'Account')}${sh('ifsc', 'IFSC')}${sh('branch', 'Branch')}${sh('upi', 'UPI ID')}${sh('qrAmt', 'QR total')}<th>Actions</th>`
         : `<th scope="col">#</th>${sh('profileName', 'Set name')}<th colspan="2">Terms</th><th>Actions</th>`;
-    const rowSpan = kind === 'bank' ? 8 : kind === 'seller' ? 9 : 5;
+    const rowSpan = kind === 'bank' ? 8 : kind === 'seller' ? 10 : 5;
     const text = key => entry => String(entry.profile[key] || '').toLowerCase();
     const sortValues = kind === 'seller'
-      ? { name: text('name'), gstin: text('gstin'), addr: text('addr'), mobile: text('mobile'), email: text('email'), state: text('state'), logo: entry => (entry.profile.logo ? 1 : 0) }
+      ? { name: text('name'), gstin: text('gstin'), addr: text('addr'), mobile: text('mobile'), email: text('email'), state: text('state'), logo: entry => (entry.profile.logo ? 1 : 0), sig: entry => (entry.profile.sig ? 1 : 0) }
       : kind === 'bank'
         ? { bank: text('bank'), acc: text('acc'), ifsc: text('ifsc'), branch: text('branch'), upi: text('upi'), qrAmt: entry => (entry.profile.qrAmt ? 1 : 0) }
         : { profileName: text('profileName') };
@@ -4487,21 +4968,29 @@ function save() {
     return `
       <div class="customer-import-controls">
         <div class="customer-import-heading">
-          <div><strong>Import ${plural} from another CSV</strong><div class="form-text">${kind === 'terms' ? 'Required columns: set_name, term (one row per term).' : kind === 'seller' ? 'Required columns: name and address. Optional: GSTIN, mobile, email, state, logo.' : 'Required column: bank. Account, IFSC, branch, UPI, and QR option are optional. The bank name identifies each profile.'}</div></div>
+          <div><strong>Import ${plural} from another CSV</strong><div class="form-text">${kind === 'terms' ? 'Easiest: download the template. It has one example set (not imported). Columns: Set name, Term. Write one term per row; rows with the same set name become one set.' : kind === 'seller' ? 'Easiest: download the template. It has the same fields as this form and one example row (not imported). Required: Business name, Address. Optional: GSTIN, Mobile, Email, Seller state, Name shown below signature. Add the logo and signature afterwards with Edit.' : 'Easiest: download the template. It has the same fields as this form and one example row (not imported). Required: Bank name. Optional: Account number, IFSC, Branch, UPI ID, Include invoice total in QR (yes/no).'}</div></div>
           <button class="btn btn-sm btn-outline-secondary" type="button" data-profile-template="${kind}">Download CSV template</button>
         </div>
-        <label class="visually-hidden" for="profileCsvFile">Choose a CSV file</label>
-        <input class="form-control" type="file" id="profileCsvFile" accept=".csv,text/csv" data-profile-import="${kind}" title="Choose a CSV file to import">
+        <label class="upload-drop" for="profileCsvFile"><input type="file" class="upload-input" id="profileCsvFile" accept=".csv,text/csv" data-profile-import="${kind}" title="Choose a CSV file to import">${UPLOAD_ICON}<strong>Choose a CSV file</strong><span>or drop it here</span></label>
       </div>
-      <div class="customer-import-status" id="profileStatus" role="status" aria-live="polite"></div>
-      <form id="profileAddForm" class="customer-add-form profile-add-form" data-profile-form="${kind}">
-        <div class="customer-directory-heading"><strong>Add a ${esc(title)}</strong></div>
-        <div class="profile-add-grid ${kind === 'terms' ? 'terms-profile-grid' : ''}">
-          ${options.map(field => `<label class="customer-field">${esc(field[1])}${fieldInput(field, kind === 'terms' && field[0] === 'terms' ? [] : '', false)}</label>`).join('')}
-          <div class="customer-add-action"><button type="submit" class="btn btn-primary">Add ${esc(kind === 'terms' ? 'Set' : kind === 'seller' ? 'Seller Profile' : 'Bank Profile')}</button></div>
-        </div>
-      </form>
-      <div class="customer-directory-heading"><strong>Saved ${esc(plural)}</strong></div>
+      <div class="customer-drawer-backdrop no-print" id="profileDrawerBackdrop" data-profile-drawer-close data-add-drawer-close hidden></div>
+      <aside class="customer-drawer profile-drawer add-drawer no-print" id="profileDrawer" role="dialog" aria-modal="true" aria-labelledby="profileDrawerTitle" aria-hidden="true" inert>
+        <form id="profileAddForm" class="customer-drawer-form profile-drawer-form add-drawer-form" data-profile-form="${kind}">
+          <header class="customer-drawer-header">
+            <div><h2 id="profileDrawerTitle">Add a ${esc(title)}</h2><p>${drawerIntro}</p></div>
+            <button type="button" class="btn-close" data-profile-drawer-close data-add-drawer-close aria-label="Close"></button>
+          </header>
+          <div class="customer-drawer-body">
+            <div class="customer-import-status" id="profileStatus" role="status" aria-live="polite"></div>
+            <div class="profile-drawer-grid">${options.map(drawerField).join('')}</div>
+          </div>
+          <footer class="customer-drawer-footer">
+            <button type="button" class="btn btn-outline-secondary" data-profile-drawer-close data-add-drawer-close>Cancel</button>
+            <button type="submit" class="btn btn-primary">Add ${esc(kind === 'terms' ? 'Set' : kind === 'seller' ? 'Seller Profile' : 'Bank Profile')}</button>
+          </footer>
+        </form>
+      </aside>
+      <div class="customer-directory-heading profile-list-heading"><strong>Saved ${esc(plural)}</strong><button type="button" class="btn btn-primary btn-sm" data-profile-drawer-open data-add-drawer-open="profileDrawer">+ Add ${esc(title)}</button></div>
       <div class="customer-directory-table-wrap profile-table-wrap">
         <table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table profile-directory-table profile-${kind}-table">
           <thead class="table-light"><tr>${columns}</tr></thead><tbody>${rows}</tbody>
@@ -4602,8 +5091,24 @@ function save() {
     }
   }
 
+  // Templates use the field names and order of each "Add …" drawer and have one example (never imported).
+  // Logo and signature are pictures, so they are added in the app after importing (Edit → Upload).
+  function profileCsvTemplate(kind) {
+    const rows = kind === 'seller' ? [
+      ['Business name', 'GSTIN', 'Address', 'Mobile', 'Email', 'Seller state', 'Name shown below signature'],
+      ['EXAMPLE - Sunrise Traders (this row is not imported)', '07ABCPE1234F1ZD', 'Shop 12, Market Road, New Delhi 110001', '9876543210', 'sunrise@example.com', 'Delhi', 'Rakesh Kumar']
+    ] : kind === 'bank' ? [
+      ['Bank name', 'Account number', 'IFSC', 'Branch', 'UPI ID', 'Include invoice total in QR'],
+      ['EXAMPLE - State Bank of India (this row is not imported)', '12345678901', 'SBIN0001234', 'Karol Bagh, New Delhi', 'sunrisetraders@okaxis', 'yes']
+    ] : [
+      ['Set name', 'Term'],
+      ['EXAMPLE - Standard terms (these rows are not imported)', 'Goods once sold will not be taken back.'],
+      ['EXAMPLE - Standard terms (these rows are not imported)', 'Payment is due within 15 days of the invoice date.']
+    ];
+    return `\uFEFF${rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\r\n')}\r\n`;
+  }
   function downloadProfileTemplate(kind) {
-    const url = URL.createObjectURL(new Blob([profileCsvContent(kind, [])], { type: 'text/csv;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([profileCsvTemplate(kind)], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = `${kind}-template.csv`;
@@ -4649,9 +5154,10 @@ function save() {
     profileFields(kind).forEach(([key, , type]) => {
       if (type === 'checkbox') values[key] = form.elements.namedItem(key).checked;
     });
-    if (kind === 'seller') {
-      const logo = form.elements.namedItem('logo').files[0];
-      values.logo = logo ? await readFileDataUrl(logo) : '';
+    for (const [key, , type] of profileFields(kind)) {
+      if (type !== 'file') continue;
+      const file = form.elements.namedItem(key)?.files?.[0];
+      values[key] = file ? await readFileDataUrl(file) : '';
     }
     return normalizeProfile(kind, values);
   }
@@ -4660,6 +5166,7 @@ function save() {
   function validateProfile(kind, profile, { forForm = false } = {}) {
     if (kind === 'seller') {
       if (!profile.name || !profile.addr) return 'Business name and address are required.';
+      if (forForm) { const problem = sellerDetailsProblem(profile); if (problem) return problem; }   // the same phone / email checks as every other form
       if (profile.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) return 'Enter a valid business email address.';
       if (profile.gstin && !GST_RE.test(profile.gstin.toUpperCase())) return 'Enter a valid GSTIN or leave it blank.';
       const problem = forForm ? sellerDetailsProblem(profile) : '';
@@ -4688,7 +5195,7 @@ function save() {
   }
 
   async function syncSetupProfiles() {
-    await syncCurrentProfile('seller', S.seller);
+    await syncCurrentProfile('seller', { ...S.seller, sig: S.sign?.sig || '', signName: S.sign?.companyName && S.sign.companyName !== S.seller.name ? S.sign.companyName : '' });
     const hasBankDetails = [S.bank.bank, S.bank.acc, S.bank.ifsc, S.bank.branch, S.bank.upi].some(value => String(value || '').trim())
       || S.bank.qrAmt;
     if (hasBankDetails) {
@@ -4761,6 +5268,7 @@ function save() {
       if (!input) continue;
       if (type === 'checkbox') values[key] = input.checked;
       else if (type === 'file') {
+        if (form.elements.namedItem(`${key}__remove`)?.value === '1') values[key] = '';   // "Remove" was pressed
         if (input.files[0]) {
           try { values[key] = await readFileDataUrl(input.files[0]); }
           catch (error) {
@@ -5035,6 +5543,8 @@ Choose Cancel if this is the wrong folder.`)) return;
       return false;
     }
     // A brand-new, empty database starts from scratch: forget the invoice in progress and the invoice numbers the browser kept from an earlier database.
+    await connectPaymentsCsv(directoryHandle);
+    await connectPurchaseFiles(directoryHandle);   // suppliers.csv and purchases.csv (created when missing)   // payments.csv (created when missing)
     const databaseIsEmpty = [importedCustomers, catalogItems, archivedInvoices, sellerProfiles, bankProfiles, termsProfiles].every(list => !list.length);
     if (databaseIsEmpty) startFreshDatabase();
     const folderNotes = await onFolderConnected(directoryHandle);   // pictures folder, one-time clean-up, app-settings.json
@@ -5056,6 +5566,14 @@ Choose Cancel if this is the wrong folder.`)) return;
       const signed = [...archivedInvoices].reverse().find(record => record.snapshot?.sign?.sig);
       if (!S.sign?.sig && signed) S.sign = { ...S.sign, sig: signed.snapshot.sign.sig };
       save();
+    }
+    // Signatures used to be one for the whole app; now each seller has its own. The active seller keeps the one in use.
+    const activeSeller = activeProfileIndex('seller');
+    if (S.sign?.sig && activeSeller >= 0 && !sellerProfiles[activeSeller].sig) {
+      try {
+        await persistProfiles('seller', sellerProfiles.map((profile, index) => index === activeSeller
+          ? { ...profile, sig: S.sign.sig, signName: S.sign.companyName && S.sign.companyName !== profile.name ? S.sign.companyName : '' } : profile));
+      } catch (error) { console.warn('Could not save the signature with the seller.', error); }
     }
     // A new invoice (no customer, no items yet) takes the next number of THIS folder: 3 saved invoices -> 004.
     // An invoice being edited keeps its number.
@@ -5118,8 +5636,16 @@ Choose Cancel if this is the wrong folder.`)) return;
     }
   }
 
+  // The template uses the names and order of the item list. Its example row is skipped when the file is imported.
+  function itemCsvTemplate() {
+    const rows = [
+      ['Item name', 'HSN/SAC', 'Purchase price', 'Retail price', 'Wholesale price', 'Stock', 'Unit', 'GST %', 'Active'],
+      ['EXAMPLE - Basmati Rice (this row is not imported)', '1006', '78', '95', '90', '50', 'Kg', '5', 'yes']
+    ];
+    return `\uFEFF${rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\r\n')}\r\n`;
+  }
   function downloadItemCsvTemplate() {
-    const url = URL.createObjectURL(new Blob([itemCsvContent([])], { type: 'text/csv;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([itemCsvTemplate()], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = 'items-template.csv';
@@ -5168,7 +5694,9 @@ Choose Cancel if this is the wrong folder.`)) return;
       openEditor('itemDirectory');
       const result = $('#itemImportStatus');
       result.classList.add('success');
-      result.textContent = `${additions.length} item(s) imported and saved to items.csv. ${items.length - additions.length} duplicate(s) skipped.${invalidRows ? ` ${invalidRows} invalid row(s) skipped.` : ''}${ruleProblems.length ? ` For example: ${ruleProblems[0]}` : ''}`;
+      const n = parsed.notes || {};
+      result.textContent = `${additions.length} item(s) imported and saved to items.csv. ${items.length - additions.length} duplicate(s) skipped.${invalidRows ? ` ${invalidRows} invalid row(s) skipped.` : ''}${ruleProblems.length ? ` For example: ${ruleProblems[0]}` : ''}${n.examples ? ` ${n.examples} example row(s) left out.` : ''}${n.unit ? ` ${n.unit} row(s) had a unit that is not in the list, so it was set to Nos.` : ''}${n.gst ? ` ${n.gst} row(s) had a GST % that is not used (0, 5, 18 or 40), so it was set to 18%. Check these items.` : ''}`;
+      if (n.unit || n.gst) result.classList.replace('success', 'warning');
     } catch (error) {
       console.error('Could not import item CSV.', error);
       status.classList.add('error');
@@ -5493,7 +6021,25 @@ function sheetHTML(label) {
   const printDiscountRows = C.discount
     ? `<tr><td colspan="6">${L('Amount before discount')}</td><td colspan="2">${rs(C.beforeDiscount)}</td></tr><tr><td colspan="6">${discountLabel}</td><td colspan="2">- ${rs(C.discount)}</td></tr>`
     : '';
-  const printTotals = `${printDiscountRows}<tr><td colspan="6">${L('Taxable Amount')}</td><td colspan="2">${hasItems ? rs(C.taxable) : ''}</td></tr>${printTaxRows}${printRoundRow}<tr><td colspan="6">${L('Total')}</td><td colspan="2"><b>${hasItems ? rs(C.total) : ''}</b></td></tr>`;
+  const payInfo = currentInvoicePayment();
+  const partPaid = payInfo && payInfo.state === 'part';
+  // The customer's credit from a credit note: live while the invoice is being made, from its payments once saved.
+  const liveCredit = !archivePreviewInvoice || archivePreviewEditing;
+  const savedCredit = payInfo ? money2(payInfo.rows.filter(p => p.mode === 'credit').reduce((sum, p) => sum + money2(p.amount), 0)) : 0;
+  const creditUsed = liveCredit ? (currentCreditApplied() || savedCredit) : savedCredit;
+  const settleRows = [];   // [label, value, is the main line]
+  if (hasItems && creditUsed > 0) settleRows.push([L('Less: customer credit'), `−${rs(creditUsed)}`, false]);
+  if (partPaid) {
+    const cash = money2(payInfo.paid - savedCredit);
+    if (cash > 0) settleRows.push([L('Amount paid'), rs(cash), false]);
+    settleRows.push([L('Balance due'), rs(payInfo.due), true]);
+  } else if (hasItems && creditUsed > 0) {
+    if (payInfo && payInfo.state === 'paid') { const cash = money2(payInfo.paid - savedCredit); if (cash > 0) settleRows.push([L('Amount paid'), rs(cash), false]); }
+    else settleRows.push([L('Amount to pay'), rs(Math.max(0, money2(C.total - creditUsed))), true]);
+  }
+  const printPaidRows = settleRows.map(([l, v, main]) => `<tr class="${main ? 'due-row' : 'paid-row'}"><td colspan="6">${main ? `<b>${l}</b>` : l}</td><td colspan="2">${main ? `<b>${v}</b>` : v}</td></tr>`).join('');
+  const amountToCollect = payInfo && !payInfo.legacy ? payInfo.due : money2(Math.max(0, C.total - creditUsed));
+  const printTotals = `${printDiscountRows}<tr><td colspan="6">${L('Taxable Amount')}</td><td colspan="2">${hasItems ? rs(C.taxable) : ''}</td></tr>${printTaxRows}${printRoundRow}<tr><td colspan="6">${L('Total')}</td><td colspan="2"><b>${hasItems ? rs(C.total) : ''}</b></td></tr>${printPaidRows}`;
   const items = C.rows.map((r, i) => `<tr>
     <td class="c">${i + 1}</td><td ><b>${esc(r.name)}</b></td><td class="c">${esc(r.hsn)}</td>
     <td class="n">${rs(r.unit)}</td><td class="c">${r.q}</td><td class="n">${rs(r.tx)}</td>
@@ -5502,7 +6048,7 @@ function sheetHTML(label) {
   let qr = '';
   if (b.upi && typeof qrcode !== 'undefined') {
     const q = qrcode(0, 'M');
-    q.addData(`upi://pay?pa=${b.upi}&pn=${encodeURIComponent(s.name)}${b.qrAmt ? '&am=' + C.total.toFixed(2) : ''}&cu=INR`);
+    q.addData(`upi://pay?pa=${b.upi}&pn=${encodeURIComponent(s.name)}${b.qrAmt && amountToCollect > 0 ? '&am=' + amountToCollect.toFixed(2) : ''}&cu=INR`);
     q.make(); qr = q.createImgTag(3, 0);
   }
   const terms = S.terms.list.filter(term => term.trim()).map((term, i) => `${i + 1}. ${esc(term)}`).join('<br>');
@@ -5522,10 +6068,13 @@ function sheetHTML(label) {
   const logoDiv = !st.showLogo ? '' : `<div class="logo">${imageSrc(s.logo) ? `<img src="${esc(imageSrc(s.logo))}" alt="Logo">` : ''}</div>`;
   const dateInput = (l, v, key) => `<input type="date" class="inv-date-input no-print" value="${v || ''}" data-meta="${key}" ${key === 'due' || key === 'valid' ? `min="${esc(m.date || '')}"` : ''} aria-label="${l}" title="Select ${l.toLowerCase()}"><span class="inv-date-text">${dt(v)}</span>`;
   const quote = isQuotation();
-  const docTitle = quote ? L('QUOTATION') : L('TAX INVOICE');
+  const creditNote = S.docType === 'creditnote' ? (S.creditNote || {}) : null;
+  const docTitle = creditNote ? L('CREDIT NOTE') : quote ? L('QUOTATION') : L('TAX INVOICE');
   if (quote) label = '';
   const numberText = archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no);   // a draft has no number yet
-  const metaItems = quote
+  const metaItems = creditNote
+    ? [[L('Credit Note No'), numberText, false], [L('Credit Note Date'), esc(dt(m.date)), false], [L('Against Invoice'), `${esc(creditNote.against || '')}${creditNote.againstDate ? ` <span class="cn-against-date">(${esc(dt(creditNote.againstDate))})</span>` : ''}`, false], [L('Place of Supply'), stName(m.pos), false], [L('Reason'), `${esc(L(creditNote.reasonText || ''))}${creditNote.note ? ` – ${esc(creditNote.note)}` : ''}`, false]]
+    : quote
     ? [[L('Quotation No'), numberText, false], [L('Quotation Date'), dateInput('Quotation Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Valid Until'), dateInput('Valid Until', m.valid, 'valid'), true]]
     : [[L('Invoice No'), numberText, false], [L('Invoice Date'), dateInput('Invoice Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Due Date'), dateInput('Due Date', m.due, 'due'), true]];
   const metaRows = metaItems.map(([l, v, isDate]) => isDate ? `<div>${l}</div><div class="inv-date-cell">${v}</div>` : `<div>${l}</div><div>${v}</div>`).join('');
@@ -5554,12 +6103,23 @@ function sheetHTML(label) {
       <b class="cust-section-title cust-address-label">${L('Address:')}</b>
       <span class="cust-address cust-address-value fw-light"><span class="address-text">${ml(c.billing)}</span>${c.phone ? `<br><b>${L('Phone:')}</b> ` + esc(c.phone) : ''}${c.email ? `<br><b>${L('Email:')}</b> ` + esc(c.email) : ''}${c.gstin ? '<br><b>GSTIN:</b> ' + esc(c.gstin) : ''}</span>
     <div class="price-list-corner no-print">${quote ? '' : mToggle('ship', 'Shipping address')}<select class="form-select form-select-sm price-list-select no-print" data-pricelist="1" aria-label="Price list for this invoice" title="Price list: decides which rate is used when you pick items">${PRICE_LISTS.map(([value, label]) => `<option value="${value}" ${value === normalizePriceList(c.priceList) ? 'selected' : ''}>${label}</option>`).join('')}</select></div>`;
-  const shipOptions = normalizeShipAddresses(c.shippingAddresses);
-  const shipSelected = c.shipSame ? -1 : shipOptions.findIndex(a => a.address === c.shipping);
-  const shipPicker = shipOptions.length
-    ? `<div class="ship-to-pick no-print"><select class="form-select form-select-sm ship-to-select" data-shipto="1" aria-label="Ship to" title="Choose which saved address this invoice is shipped to"><option value="">Ship to: same as billing</option>${shipOptions.map((a, i) => `<option value="${i}" ${i === shipSelected ? 'selected' : ''}>Ship to: ${esc(a.label || `Address ${i + 1}`)}</option>`).join('')}</select></div>`
+  // "Shipping address:" with a dropdown beside it: same as billing (the default), a saved address, or another address.
+  const shipOptions = customerShipOptions(c);
+  const canPickShip = Boolean(String(c.name || '').trim()) && !(archivePreviewInvoice && !archivePreviewEditing);
+  const shipValue = c.shipSame ? '' : (() => { const i = shipOptions.findIndex(a => a.address === c.shipping); return i >= 0 ? String(i) : 'other'; })();
+  const shipLabel = (a, i) => {
+    const short = String(a.address || '').replace(/\s+/g, ' ').trim();
+    const text = short.length > 34 ? `${short.slice(0, 33)}…` : short;
+    return a.label && a.label !== 'Shipping address' ? `${a.label}: ${text}` : text || `Saved address ${i + 1}`;
+  };
+  const shipPicker = canPickShip
+    ? `<select class="form-select form-select-sm ship-to-select no-print" data-shipto="1" aria-label="Ship to" title="Where this invoice is shipped to">
+        <option value="" ${shipValue === '' ? 'selected' : ''}>Same as billing</option>
+        ${shipOptions.map((a, i) => `<option value="${i}" ${shipValue === String(i) ? 'selected' : ''}>${esc(shipLabel(a, i))}</option>`).join('')}
+        <option value="other" ${shipValue === 'other' ? 'selected' : ''}>${shipValue === 'other' ? 'Other address (edit…)' : 'Other address…'}</option>
+      </select>`
     : '';
-  const shipInner = `${shipPicker}<b>${L('Shipping address:')}</b><br><span class="fw-light"><span class="address-text">${ml(ship)}</span>${shipContact}</span>`;
+  const shipInner = `<div class="ship-head"><b>${L('Shipping address:')}</b>${shipPicker}</div><span class="fw-light">${String(ship || '').trim() ? `<b>${L('Address:')}</b> ` : ''}<span class="address-text">${ml(ship)}</span>${shipContact}</span>`;
   const bankDetailsHTML = `<div><b>${L('Bank Details:')} </b><br> <span class="fw-light">${L('Bank:')} ${esc(b.bank)}<br>${L('Account #:')} ${esc(b.acc)}<br>IFSC: ${esc(b.ifsc)}<br>${L('Branch:')} ${esc(b.branch)}</span></div>`;
   const qrHTML = `<div><b>${L('Pay using UPI:')}</b><div class="qr qr-code">${qr}</div></div>`;
   const signInner = `<b>${L('Authorized Signatory')}</b>${imageSrc(S.sign.sig) ? `<img src="${esc(imageSrc(S.sign.sig))}" alt="Signature">` : '<span style="height:60px"></span>'}${signName ? `<span>${L('For')} ${esc(signName)}</span>` : ''}`;
@@ -5690,7 +6250,7 @@ function sheetHTML(label) {
   const topHTML = (topLayouts[st.template] || topLayouts.classic)();
   const bottomHTML = (bottomLayouts[st.template] || bottomLayouts.classic)();
 
-  const watermark = INVOICE_WATERMARKS[S.watermark];
+  const watermark = S.cancelled ? CANCELLED_STAMP : invoiceStampFor(S.watermark);   // once payments are recorded: Paid / Part paid / Not paid
 
   // Thermal paper: a compact receipt. It is used only for print / PDF / picture output; the screen keeps the normal editable sheet.
   if (document.body.classList.contains('printing') && PAPERS[invoicePaper()].receipt) {
@@ -5708,8 +6268,8 @@ function sheetHTML(label) {
       ${watermark ? `<div class="inv-watermark ${watermark.cls}" aria-hidden="true">${watermark.text}</div>` : ''}
       <div class="rc-center rc-seller"><b class="rc-name">${esc(s.name)}</b>
         ${s.addr ? `<div>${ml(s.addr)}</div>` : ''}${s.mobile ? `<div>${L('Mobile:')} ${esc(s.mobile)}</div>` : ''}${s.gstin ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div>
-      <div class="rc-center rc-title">${quote ? L('QUOTATION') : L('TAX INVOICE')}</div>
-      <div class="rc-block">${rcLine(quote ? L('Quotation No') : L('Invoice No'), archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no))}${rcLine(L('Date'), esc(dt(m.date)))}${m.pos ? rcLine(L('Place of Supply'), esc(stName(m.pos))) : ''}</div>
+      <div class="rc-center rc-title">${S.docType === 'creditnote' ? L('CREDIT NOTE') : quote ? L('QUOTATION') : L('TAX INVOICE')}</div>
+      <div class="rc-block">${S.docType === 'creditnote' ? rcLine(L('Against Invoice'), esc(S.creditNote?.against || '')) : ''}${rcLine(S.docType === 'creditnote' ? L('Credit Note No') : quote ? L('Quotation No') : L('Invoice No'), archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no))}${rcLine(L('Date'), esc(dt(m.date)))}${m.pos ? rcLine(L('Place of Supply'), esc(stName(m.pos))) : ''}</div>
       ${rcCustomer}
       <div class="rc-rule"></div>
       ${rcItems}
@@ -5720,6 +6280,7 @@ function sheetHTML(label) {
       ${S.round || C.roundoff ? rcLine(L('Round off'), (C.roundoff < 0 ? '-' : '') + rs(Math.abs(C.roundoff))) : ''}
       <div class="rc-rule rc-rule-strong"></div>
       ${rcLine(L('Total'), hasItems ? rs(C.total) : '', 'rc-total')}
+      ${settleRows.map(([l, v, main]) => rcLine(main ? `<b>${l}</b>` : l, main ? `<b>${v}</b>` : v)).join('')}
       <div class="rc-rule"></div>
       ${qr && st.showQr && !quote ? `<div class="rc-center rc-qr"><div>${L('Pay using UPI:')}</div>${qr}</div>` : ''}
       ${st.showTerms && terms ? `<div class="rc-terms">${terms}</div>` : ''}
@@ -5813,10 +6374,10 @@ ${S.items[i].custom ? `      <div class="item-picker-wrap no-print is-custom">
             <path fill-rule="evenodd"
               d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
               clip-rule="evenodd" />
-          </svg></button><div class="wm-picker" role="group" aria-label="Invoice watermark" title="Stamp across the invoice. Click the selected one again to remove it."><span class="inline-discount-title">Watermark</span><span class="disc-seg wm-seg">${Object.entries(INVOICE_WATERMARKS).filter(([key]) => key !== 'draft').map(([key, w]) => `<button type="button" class="disc-seg-btn ${S.watermark === key ? 'is-active' : ''}" data-wm="${key}" aria-pressed="${S.watermark === key}">${w.label}</button>`).join('')}</span></div><div class="inline-footer-right"><div class="inline-discount" role="group" aria-label="Invoice discount"><span class="inline-discount-title">Discount</span><input type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(S.discount?.value ?? '')}" data-disc="value" aria-label="Invoice discount"><span class="disc-seg" role="group" aria-label="Discount type"><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? '' : 'is-active'}" data-disc-type="percent" aria-pressed="${S.discount?.type === 'amount' ? 'false' : 'true'}" aria-label="Discount in percent">%</button><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? 'is-active' : ''}" data-disc-type="amount" aria-pressed="${S.discount?.type === 'amount' ? 'true' : 'false'}" aria-label="Discount in rupees">₹</button></span>${S.discount?.type === 'amount' ? `<span class="disc-seg disc-basis" role="group" aria-label="Discount applies to"><button type="button" class="disc-seg-btn ${S.discount?.basis === 'final' ? '' : 'is-active'}" data-disc-basis="taxable" aria-pressed="${S.discount?.basis === 'final' ? 'false' : 'true'}" title="Taken off the amount before GST. The GST is worked out on what is left.">Before GST</button><button type="button" class="disc-seg-btn ${S.discount?.basis === 'final' ? 'is-active' : ''}" data-disc-basis="final" aria-pressed="${S.discount?.basis === 'final' ? 'true' : 'false'}" title="The customer pays this much less on the final bill, GST included.">On final amount</button></span>` : ''}${C.discount ? `<span class="disc-result ${C.discountCapped ? 'is-capped' : ''}">= ${S.discount?.type !== 'amount' ? `−${rs(C.discount)}` : S.discount?.basis === 'final' ? `−${rs(C.discount)} before GST` : `${+C.discountPercent.toFixed(2)}%`}</span>` : ''}${String(S.discount?.value ?? '') !== '' ? '<button type="button" class="disc-clear" data-disc-clear title="Clear discount" aria-label="Clear discount">✕</button>' : ''}${mToggle('wm', 'Watermark')}</div><div class="inline-roundoff"><input type="checkbox" id="inlineRo" class="setting-checkbox me-1" ${S.round ? 'checked' : ''}><label for="inlineRo" title="New invoices start with whatever you last chose here">Round off total</label></div></div></div>
+          </svg></button><div class="wm-picker" role="group" aria-label="Invoice watermark" title="Stamp across the invoice. Click the selected one again to remove it."><span class="inline-discount-title">Watermark</span><span class="disc-seg wm-seg">${Object.entries(INVOICE_WATERMARKS).filter(([key]) => key !== 'draft').map(([key, w]) => `<button type="button" class="disc-seg-btn ${S.watermark === key ? 'is-active' : ''}" data-wm="${key}" aria-pressed="${S.watermark === key}">${w.label}</button>`).join('')}</span>${payModePickerHTML()}</div><div class="inline-footer-right"><div class="inline-discount" role="group" aria-label="Invoice discount"><span class="inline-discount-title">Discount</span><span class="disc-input-wrap"><input type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(S.discount?.value ?? '')}" data-disc="value" aria-label="Invoice discount">${String(S.discount?.value ?? '') !== '' ? '<button type="button" class="disc-clear" data-disc-clear title="Clear discount" aria-label="Clear discount">✕</button>' : ''}</span><span class="disc-seg" role="group" aria-label="Discount type"><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? '' : 'is-active'}" data-disc-type="percent" aria-pressed="${S.discount?.type === 'amount' ? 'false' : 'true'}" aria-label="Discount in percent">%</button><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? 'is-active' : ''}" data-disc-type="amount" aria-pressed="${S.discount?.type === 'amount' ? 'true' : 'false'}" aria-label="Discount in rupees">₹</button></span>${C.discount ? `<span class="disc-result ${C.discountCapped ? 'is-capped' : ''}">= ${S.discount?.type !== 'amount' ? `−${rs(C.discount)}` : S.discount?.basis === 'final' ? `−${rs(C.discount)} before GST` : `${+C.discountPercent.toFixed(2)}%`}</span>` : ''}${mToggle('wm', 'Watermark')}</div><div class="inline-roundoff"><input type="checkbox" id="inlineRo" class="setting-checkbox me-1" ${S.round ? 'checked' : ''}><label for="inlineRo" title="New invoices start with whatever you last chose here">Round off total</label></div></div>${creditPanelHTML()}${partPayPanelHTML()}</div>
   </div>
 
-  <div class="blk tot no-print">${mToggle('tax', 'Tax breakdown')}<div class="m-tax-rows">${discountRows}${row(L('Taxable Amount'), hasItems ? rs(C.taxable) : '')}${taxRows}${roundRow}</div><div class="m-tot-label">${L('Total')}</div><div class="big">${hasItems ? rs(C.total) : ''}</div>${hasItems ? `<div class="m-words no-print">${L('Total amount (in words):')} <b>${totalWords(C.total)}</b></div>` : ''}</div>
+  <div class="blk tot no-print">${mToggle('tax', 'Tax breakdown')}<div class="m-tax-rows">${discountRows}${row(L('Taxable Amount'), hasItems ? rs(C.taxable) : '')}${taxRows}${roundRow}</div><div class="m-tot-label">${L('Total')}</div><div class="big">${hasItems ? rs(C.total) : ''}</div>${settleRows.length ? `<div class="m-tax-rows tot-paid-rows">${settleRows.map(([l, v, main]) => row(main ? `<b>${l}</b>` : l, main ? `<b>${v}</b>` : v)).join('')}</div><div class="m-paid-line">${settleRows.map(([l, v, main]) => main ? `<b>${l} ${v}</b>` : `${l} ${v}`).join(' · ')}</div>` : ''}${hasItems ? `<div class="m-words no-print">${L('Total amount (in words):')} <b>${totalWords(C.total)}</b></div>` : ''}</div>
   <div class="invoice-summary">
   <table class="invoice-totals print-only-totals"><tbody>${printTotals}</tbody></table>
   ${hasItems ? `<div class="blk words text-end inword"><span class="fw-light me-2">${L('Total amount (in words):')} </span>${totalWords(C.total)}</div>` : ''}
@@ -5838,6 +6399,7 @@ function invoiceSurface() {
 // Stamp across the invoice, picked on the Generate Invoice page before printing or saving.
 const INVOICE_WATERMARKS = {
   paid: { text: 'PAID', label: 'Paid', cls: 'is-paid' },
+  partpaid: { text: 'PART PAID', label: 'Part paid', cls: 'is-partpaid' },   // some received at billing (the amount is beside it)
   notpaid: { text: 'NOT PAID', label: 'Not paid', cls: 'is-notpaid' },
   draft: { text: 'DRAFT', label: 'Draft', cls: 'is-draft' }
 };
@@ -6065,6 +6627,26 @@ window.addEventListener('resize', () => fitTemplatePreviews());
 
 let customerDrawerTrigger = null;
 
+// All saved shipping addresses of the invoice's customer, from the customer list as it is now (else the invoice's copy).
+function customerShipOptions(customer) {
+  const name = String(customer?.name || '').trim().toLowerCase();
+  const gstin = String(customer?.gstin || '').trim().toUpperCase();
+  const record = name ? customerOptions().find(c => String(c.name || '').trim().toLowerCase() === name
+    && (!gstin || !c.gstin || String(c.gstin).trim().toUpperCase() === gstin)) : null;
+  const saved = normalizeShipAddresses(record?.shippingAddresses);
+  return saved.length ? saved : normalizeShipAddresses(customer?.shippingAddresses);
+}
+
+// The customer's saved shipping address: from the customer list as it is now (the invoice may hold an older copy of the
+// customer, picked before the address was saved), else from the copy on the invoice.
+function savedShippingFor(customer) {
+  const name = String(customer?.name || '').trim().toLowerCase();
+  const gstin = String(customer?.gstin || '').trim().toUpperCase();
+  const record = name ? customerOptions().find(c => String(c.name || '').trim().toLowerCase() === name
+    && (!gstin || !c.gstin || String(c.gstin).trim().toUpperCase() === gstin)) : null;
+  return normalizeShipAddresses(record?.shippingAddresses)[0] || normalizeShipAddresses(customer?.shippingAddresses)[0] || null;
+}
+
 function openCustomerDrawer(mode) {
   customerDrawerTrigger = document.activeElement;
   const customer = mode === 'add'
@@ -6077,10 +6659,10 @@ function openCustomerDrawer(mode) {
     phone: customer.phone,
     email: customer.email,
     billing: customer.billing,
-    // When the customer has no shipping details on this invoice yet, offer their first saved shipping address.
-    shipping: customer.shipping || normalizeShipAddresses(customer.shippingAddresses)[0]?.address,
-    shippingPhone: customer.shipping ? customer.shippingPhone : normalizeShipAddresses(customer.shippingAddresses)[0]?.phone || customer.shippingPhone,
-    shippingEmail: customer.shipping ? customer.shippingEmail : normalizeShipAddresses(customer.shippingAddresses)[0]?.email || customer.shippingEmail
+    // When the customer has no shipping details on this invoice yet, offer their saved shipping address.
+    shipping: customer.shipping || savedShippingFor(customer)?.address,
+    shippingPhone: customer.shipping ? customer.shippingPhone : savedShippingFor(customer)?.phone || customer.shippingPhone,
+    shippingEmail: customer.shipping ? customer.shippingEmail : savedShippingFor(customer)?.email || customer.shippingEmail
   }).forEach(([key, value]) => { form.elements.namedItem(key).value = value || ''; });
   form.elements.namedItem('shipSame').checked = customer.shipSame !== false;
   $('[data-customer-shipping]').hidden = form.elements.namedItem('shipSame').checked;
@@ -6114,6 +6696,8 @@ function closeCustomerDrawer() {
 function openDirectoryDrawer(kind, index) {
   const record = kind === 'customer' ? importedCustomers[index] : catalogItems[index];
   if (!record) return;
+  $('#directoryDrawerFields').classList.add('profile-drawer-grid');   // customers and items: the Add drawer's look
+  $('#directoryDrawer').classList.add('profile-drawer');
 
   directoryDrawerTrigger = document.activeElement;
   directoryDrawerKind = kind;
@@ -6121,18 +6705,18 @@ function openDirectoryDrawer(kind, index) {
   const fields = kind === 'customer'
     ? [
       ['name', 'Customer name', record.name, 'text', 200, true],
-      ['billing', 'Address', record.billing, 'text', 500, true],
+      ['gstin', 'GSTIN', record.gstin, 'text', 30, false],
       ['phone', 'Phone', record.phone, 'tel', 50, false],
       ['email', 'Email', record.email, 'email', 254, false],
-      ['gstin', 'GSTIN', record.gstin, 'text', 30, false]
+      ['billing', 'Billing address', record.billing, 'text', 500, true]
     ]
     : [
       ['name', 'Item name', record.name, 'text', 200, true],
       ['hsn', 'HSN/SAC', record.hsn, 'text', 50, true],
-      ['rate', 'Rate', record.rate, 'number', null, true],
-      ['wholesaleRate', 'Wholesale rate (optional)', record.wholesaleRate > 0 ? record.wholesaleRate : '', 'number', null, false],
-      ['cost', 'Purchase price (optional)', record.cost > 0 ? record.cost : '', 'number', null, false],
-      ['stock', 'Stock on hand (blank = not tracked)', itemTracksStock(record) ? record.stock : '', 'number', null, false]
+      ['cost', 'Purchase price', record.cost > 0 ? record.cost : '', 'number', null, false],
+      ['rate', 'Retail price', record.rate, 'number', null, true],
+      ['wholesaleRate', 'Wholesale price', record.wholesaleRate > 0 ? record.wholesaleRate : '', 'number', null, false],
+      ['stock', 'Stock on hand', itemTracksStock(record) ? record.stock : '', 'number', null, false]
     ];
   const placeholders = {
     name: kind === 'customer' ? 'Enter customer name' : 'Enter product or service name',
@@ -6141,16 +6725,16 @@ function openDirectoryDrawer(kind, index) {
     email: 'Enter email address',
     gstin: 'Enter GSTIN (optional)',
     hsn: 'Enter HSN/SAC code',
-    rate: 'Enter unit rate',
-    cost: 'Enter purchase price (optional)',
-    wholesaleRate: 'Leave blank to use the retail rate',
-    stock: 'Leave blank to not track stock'
+    rate: 'Price per unit for retail customers',
+    cost: 'Optional – what you pay for it',
+    wholesaleRate: 'Blank = retail rate',
+    stock: 'Blank = not tracked'
   };
   $('#directoryDrawerFields').innerHTML = fields.map(([name, label, value, type, maxLength, required]) =>
-    `<label class="customer-drawer-field">${label}<input class="form-control" name="${name}" type="${type}" value="${esc(value)}" placeholder="${placeholders[name]}" ${maxLength ? `maxlength="${maxLength}"` : 'min="0" step="any"'} ${required ? 'required' : ''} autocomplete="off">${name === 'gstin' ? `<span class="gstin-hint d-block" data-gstin-hint>${gstinHintHTML(value)}</span>` : ''}</label>`
+    `<label class="customer-drawer-field ${kind === 'customer' && name === 'billing' ? 'profile-drawer-wide' : ''}" data-field="${name}">${label}<input class="form-control" name="${name}" type="${type === 'email' ? 'text' : type}"${type === 'email' ? ' inputmode="email"' : ''} value="${esc(value)}" placeholder="${placeholders[name]}" ${maxLength ? `maxlength="${maxLength}"` : 'min="0" step="any"'} ${required ? 'required' : ''} autocomplete="off">${name === 'gstin' ? `<span class="gstin-hint d-block" data-gstin-hint>${gstinHintHTML(value)}</span>` : ''}${kind === 'item' && name === 'hsn' ? hsnHintHTML(value) : ''}</label>`
   ).join('') + (kind === 'item'
-    ? `<label class="customer-drawer-field">Unit${itemUnitSelectHTML(normalizeItemUnit(record.unit))}</label><label class="customer-drawer-field">GST %${itemGstSelectHTML(normalizeItemGst(record.gst))}</label>`
-    : `<label class="customer-drawer-field">Price list${priceListSelectHTML(record.priceList)}</label>${customerExtrasEditorHTML(record)}`);
+    ? `<label class="customer-drawer-field" data-field="unit">Unit${itemUnitSelectHTML(normalizeItemUnit(record.unit))}</label><label class="customer-drawer-field" data-field="gst">GST %${itemGstSelectHTML(normalizeItemGst(record.gst))}</label>`
+    : `<label class="customer-drawer-field" data-field="priceList">Price list${priceListSelectHTML(record.priceList)}</label><div class="profile-drawer-wide customer-drawer-extras">${customerExtrasEditorHTML(record)}</div>`);
   $('#directoryDrawerTitle').textContent = kind === 'customer' ? 'Edit customer details' : 'Edit item details';
   $('#directoryDrawerIntro').textContent = `Changes will be saved to ${kind === 'customer' ? 'customers.csv' : 'items.csv'}.`;
   $('#directoryDrawerError').textContent = '';
@@ -6183,29 +6767,30 @@ function openProfileDrawer(kind, index) {
     ifsc: 'Enter IFSC code',
     branch: 'Enter bank branch',
     upi: 'Enter UPI ID',
+    signName: 'Leave empty to use the business name',
     profileName: 'Enter a name for this set',
     terms: 'Enter one term or condition per line'
   };
   const fields = profileFields(kind).map(([key, label, type, required]) => {
     const value = profile[key];
     if (type === 'checkbox') {
-      return `<div class="form-check mb-3"><input class="form-check-input" id="profileDrawer-${key}" type="checkbox" name="${key}" ${value ? 'checked' : ''}><label class="form-check-label" for="profileDrawer-${key}">${esc(label)}</label></div>`;
+      return `<div class="form-check mb-3 profile-drawer-check" data-field="${key}"><input class="form-check-input" id="profileDrawer-${key}" type="checkbox" name="${key}" ${value ? 'checked' : ''}><label class="form-check-label" for="profileDrawer-${key}">${esc(label)}</label></div>`;
     }
     if (type === 'state') {
-      return `<label class="customer-drawer-field">${esc(label)}<select class="form-select" name="${key}" ${required ? 'required' : ''}>${stateOpts(value)}</select></label>`;
+      return `<label class="customer-drawer-field" data-field="${key}">${esc(label)}<select class="form-select" name="${key}" ${required ? 'required' : ''}>${stateOpts(value)}</select></label>`;
     }
-    if (type === 'file') {
-      return `<label class="customer-drawer-field">${esc(label)}<input class="form-control" type="file" accept="image/*" name="${key}" title="Choose an image file">${value ? '<span class="form-text">Current image will be kept unless replaced.</span>' : '<span class="form-text">Upload a logo image.</span>'}</label>`;
-    }
+    if (type === 'file') return pictureFieldHTML(key, label, value);   // the same upload button as the Add drawer, with the current picture
     if (type === 'textarea') {
       const text = Array.isArray(value) ? value.join('\n') : String(value || '');
-      return `<label class="customer-drawer-field">${esc(label)}<textarea class="form-control" name="${key}" rows="5" placeholder="${placeholders[key]}" ${required ? 'required' : ''}>${esc(text)}</textarea></label>`;
+      return `<label class="customer-drawer-field profile-drawer-wide" data-field="${key}">${esc(label)}<textarea class="form-control" name="${key}" rows="5" placeholder="${placeholders[key]}" ${required ? 'required' : ''}>${esc(text)}</textarea></label>`;
     }
-    const inputType = type === 'email' || type === 'tel' ? type : 'text';
-    return `<label class="customer-drawer-field">${esc(label)}<input class="form-control" type="${inputType}" name="${key}" value="${esc(value)}" placeholder="${placeholders[key] || `Enter ${label.toLowerCase()}`}" ${required ? 'required' : ''} autocomplete="off"></label>`;
+    const inputType = type === 'tel' ? 'tel' : 'text';   // email: a text box with the email keyboard, checked by the app
+    return `<label class="customer-drawer-field" data-field="${key}">${esc(label)}<input class="form-control" type="${inputType}"${type === 'email' ? ' inputmode="email"' : ''} name="${key}" value="${esc(value)}" placeholder="${placeholders[key] || `Enter ${label.toLowerCase()}`}" ${required ? 'required' : ''} autocomplete="off"></label>`;
   }).join('');
 
   $('#directoryDrawerFields').innerHTML = fields;
+  $('#directoryDrawerFields').classList.add('profile-drawer-grid');
+  $('#directoryDrawer').classList.add('profile-drawer');
   $('#directoryDrawerTitle').textContent = kind === 'seller' ? 'Edit seller info'
     : kind === 'bank' ? 'Edit bank & UPI details' : 'Edit terms & conditions';
   $('#directoryDrawerIntro').textContent = `Changes will be saved to ${kind}.csv.`;
@@ -6238,6 +6823,15 @@ function closeDirectoryDrawer() {
 
 function saveInvoiceCustomer(form, gstinConfirmed = false) {
   const data = new FormData(form);
+  const contactProblem = formContactProblem(form, [
+    ['phone', 'phone', 'Billing phone'], ['email', 'email', 'Billing email'],
+    ['shippingPhone', 'phone', 'Shipping phone'], ['shippingEmail', 'email', 'Shipping email']
+  ]);
+  if (contactProblem) {
+    $('#customerDrawerError').textContent = contactProblem;
+    $('#customerDrawerError').hidden = false;
+    return;
+  }
   const gstinCheck = validateGstin(data.get('gstin'));
   if (gstinCheck.status === 'error') {
     $('#customerDrawerError').textContent = `GSTIN: ${gstinCheck.message}`;
@@ -6317,7 +6911,7 @@ function fieldHTML(sec, [k, label, type, re]) {
   if (type === 'area') inp = `<textarea class="form-control" rows="4" placeholder="${placeholders[k] || `Enter ${label.toLowerCase()}`}" ${a}>${esc(v)}</textarea>`;
   else if (type === 'state') inp = `<select class="form-select" ${a}>${stateOpts(v)}</select>`;
   else if (type === 'file') inp = `<input class="form-control" type="file" accept="image/*" ${a}>${v ? `<button class="btn btn-sm btn-link px-0" data-clear="${sec}.${k}">Remove image</button>` : '<div class="form-text">Upload a logo or signature image.</div>'}`;
-  else inp = `<input class="form-control ${re && v && !re.test(String(v).toUpperCase()) ? 'is-invalid' : ''}" type="${type === 'date' || type === 'email' ? type : 'text'}" value="${esc(v)}" aria-label="${esc(label)}" ${type !== 'date' ? `placeholder="${placeholders[k] || `Enter ${label.toLowerCase()}`}"` : `title="Select ${label.toLowerCase()}"`} ${a} ${re ? `data-re="${re === GST_RE ? 'g' : 'i'}"` : ''}>${re === GST_RE ? `<span class="gstin-hint d-block" data-gstin-hint>${gstinHintHTML(v)}</span>` : re ? '<div class="invalid-feedback">Format looks wrong. Check it before sending.</div>' : ''}`;
+  else inp = `<input class="form-control ${re && v && !re.test(String(v).toUpperCase()) ? 'is-invalid' : ''}" type="${type === 'date' ? 'date' : 'text'}"${type === 'email' || k === 'email' || /Email$/.test(k) ? ' inputmode="email"' : /^(mobile|phone)$|Phone$/.test(k) ? ' inputmode="tel"' : ''} value="${esc(v)}" aria-label="${esc(label)}" ${type !== 'date' ? `placeholder="${placeholders[k] || `Enter ${label.toLowerCase()}`}"` : `title="Select ${label.toLowerCase()}"`} ${a} ${re ? `data-re="${re === GST_RE ? 'g' : 'i'}"` : ''}>${re === GST_RE ? `<span class="gstin-hint d-block" data-gstin-hint>${gstinHintHTML(v)}</span>` : re ? '<div class="invalid-feedback">Format looks wrong. Check it before sending.</div>' : ''}`;
   const hidden = sec === 'customer' && ['shippingPhone', 'shippingEmail'].includes(k) && S.customer.shipSame ? ' hidden' : '';
   return `<div class="mb-3"${hidden}><label class="form-label">${label}</label>${inp}</div>`;
 }
@@ -6464,6 +7058,35 @@ function setArchivePreviewEditing(editing) {
 // Title, intro and buttons of the invoice preview drawer for one record.
 function updateArchivePreviewHeader(record) {
   const isDraft = record.status === 'draft';
+  const versions = record.status === 'saved' && Array.isArray(record.snapshot?.history) ? record.snapshot.history : [];
+  const versionBox = $('#invoicePreviewVersions');
+  versionBox.hidden = !versions.length;
+  versionBox.innerHTML = versions.length ? `<label class="preview-version-pick">Changed ${versions.length} time${versions.length === 1 ? '' : 's'} after it was first saved. Show:
+      <select class="form-select form-select-sm" data-preview-version>
+        <option value="">Current version (${esc(rs(record.total))})</option>
+        ${versions.map((v, i) => ({ v, i })).reverse().map(({ v, i }) => `<option value="${i}">Version before ${esc(dt(String(v.replacedAt || '').slice(0, 10)))} ${esc(new Date(v.replacedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }))} (${esc(rs(v.total))})</option>`).join('')}
+      </select></label><div class="preview-version-note" data-preview-version-note hidden>You are looking at an earlier version. It is kept for your records only.</div>` : '';
+  $('#btnCreditNoteFromInvoice').hidden = record.status !== 'saved';
+  $('#btnCancelInvoice').hidden = record.status !== 'saved';
+  $('#btnRestoreInvoice').hidden = record.status !== 'cancelled';
+  if (record.status === 'cancelled') {
+    const info = record.snapshot?.cancelled || {};
+    $('#invoicePreviewTitle').textContent = `Invoice ${record.invoiceNo} (cancelled)`;
+    $('#invoicePreviewIntro').textContent = `Cancelled on ${dt(info.date)}${info.reason ? ` · ${info.reason}` : ''}${info.note ? ` · ${info.note}` : ''}. It is not counted anywhere.`;
+    ['#btnSaveDraftArchivedInvoice', '#btnSavePrintDraftInvoice', '#btnEditArchivedInvoice', '#btnEditQuotation', '#btnConvertQuotation'].forEach(id => { $(id).hidden = true; });
+    $('#btnPrintArchivedInvoice').hidden = false;
+    $('#btnPrintArchivedInvoice').textContent = 'Print Invoice';
+    return;
+  }
+  if (record.status === 'creditnote') {
+    const info = record.snapshot?.creditNote || {};
+    $('#invoicePreviewTitle').textContent = `Credit note ${record.invoiceNo}`;
+    $('#invoicePreviewIntro').textContent = `Against invoice ${info.against || ''} for ${record.customerName || 'the customer'}${info.reasonText ? ` · ${info.reasonText}` : ''}.`;
+    ['#btnSaveDraftArchivedInvoice', '#btnSavePrintDraftInvoice', '#btnEditArchivedInvoice', '#btnEditQuotation', '#btnConvertQuotation'].forEach(id => { $(id).hidden = true; });
+    $('#btnPrintArchivedInvoice').hidden = false;
+    $('#btnPrintArchivedInvoice').textContent = 'Print Credit Note';
+    return;
+  }
   const quote = record.status === 'quotation' || record.snapshot?.docType === 'quotation';
   const word = quote ? 'quotation' : 'invoice';
   const customer = record.customerName || 'customer';
@@ -6559,14 +7182,58 @@ function showGeneratePage() {
   bootstrap.Collapse.getOrCreateInstance($('#businessSetupSubmenu'), { toggle: false }).hide();
 }
 
+// HSN/SAC: the official GST search page (opens in a new tab; from the installed app it opens in the browser).
+const GST_HSN_SEARCH_URL = 'https://services.gst.gov.in/services/searchhsnsac';
+const gstHsnLinkHTML = (text = 'Check on GST portal ↗') =>
+  `<a class="hsn-check-link" href="${GST_HSN_SEARCH_URL}" target="_blank" rel="noopener noreferrer" title="Search the GST-approved HSN/SAC codes on services.gst.gov.in">${text}</a>`;
+// The hint under the HSN/SAC box: the format check the app can do itself, and the link for checking the code itself.
+function hsnHintHTML(value) {
+  const code = String(value || '').trim();
+  const state = !code ? '' : /^(\d{4}|\d{6}|\d{8})$/.test(code) ? 'ok' : 'bad';
+  const text = state === 'ok' ? '✓ Format OK' : state === 'bad' ? 'Numbers only: 4, 6 or 8 digits' : '4, 6 or 8 digits';
+  return `<span class="hsn-hint ${state ? `is-${state}` : ''}" data-hsn-hint><span data-hsn-hint-text>${text}</span> · ${gstHsnLinkHTML()}</span>`;
+}
+
+// A file picker that looks like the app's buttons. The real <input type="file"> sits inside, hidden, so the existing
+// change handlers, the keyboard and dropping a file still work.
+const UPLOAD_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>';
+function uploadButtonHTML({ inputAttrs, label, hint = '', accept = 'image/*' }) {
+  return `<div class="upload-field">
+      <label class="btn btn-outline-primary upload-btn"><input type="file" class="upload-input" accept="${accept}" ${inputAttrs}>${UPLOAD_ICON}<span>${label}</span></label>
+      <span class="upload-hint" data-upload-name>${hint}</span>
+    </div>`;
+}
+
+// A picture field in the seller drawers (logo, signature): preview, Upload/Change, and Remove when editing one that is set.
+function pictureFieldHTML(key, label, value) {
+  const src = imageSrc(value);
+  // a divider before the pictures, separating them from the business details (it is placed by CSS order)
+  return `${key === 'logo' ? '<div class="profile-drawer-divider" aria-hidden="true"></div>' : ''}<div class="customer-drawer-field picture-field" data-field="${key}"><span class="customer-drawer-label">${esc(label)}</span>
+      <div class="picture-field-row">
+        <div class="picture-preview ${src ? '' : 'is-empty'}" data-picture-preview>${src ? `<img src="${esc(src)}" alt="">` : '<span>None</span>'}</div>
+        <div class="picture-field-controls">
+          <div class="upload-field">
+            <label class="btn btn-outline-primary upload-btn"><input type="file" class="upload-input" accept="image/*" name="${key}" title="Choose an image file">${UPLOAD_ICON}<span>${src ? 'Replace' : 'Upload'}</span></label>
+            ${src ? `<button type="button" class="btn btn-outline-danger upload-remove" data-picture-remove="${key}">Remove</button><input type="hidden" name="${key}__remove" value="">` : ''}
+          </div>
+          <span class="upload-hint" data-upload-name>PNG or JPG, up to 10 MB</span>
+        </div>
+      </div>
+    </div>`;
+}
+
+
 function openEditor(sec) {
+  const toSignature = sec === 'sign';   // the old Signature page, and the signature box's Edit button
+  if (toSignature) sec = 'seller';
   resetDashboardCsvImport();
   leaveArchivePreview();
   setupWizard = false;
   edSec = sec;
   $('#dashboardPage').hidden = false;
   $('#sheets').hidden = true;
-  const pageTitle = sec === 'seller' ? 'Seller Info'
+  const extraPage = typeof purchasePageFor === 'function' ? purchasePageFor(sec) : null;   // Suppliers, Purchase Bills (purchases.js)
+  const pageTitle = extraPage ? extraPage.title : sec === 'seller' ? 'Seller Info'
     : sec === 'bank' ? 'Bank & UPI'
       : sec === 'terms' ? 'Terms & Conditions'
         : sec === 'customerDirectory' ? 'Customer Details'
@@ -6580,14 +7247,14 @@ function openEditor(sec) {
   document.title = `${pageTitle} | GST Invoice Generator`;
   document.body.classList.add('dashboard-mode');
   const descriptions = {
-    seller: 'Manage your business identity and contact details shown on invoices.',
+    seller: 'Manage your business identity, contact details and signature shown on invoices.',
     meta: 'Set the invoice number, dates, and place of supply.',
     customer: 'Edit the customer details for this invoice.',
     customerDirectory: 'Import, add, edit, and manage customers saved in your local directory.',
     itemDirectory: 'Import, add, edit, and manage products and services in your local catalog.',
     invoiceArchive: 'Search, preview, and manage saved invoice records.',
     trash: 'Deleted invoices, customers and items. Restore them or delete them for good.',
-    reports: 'See your sales by customer, item and month, your best customers and items, and a revenue chart.',
+    reports: 'Your sales, profit and loss, and the GST to pay, for any period. Download any report as CSV, Excel or PDF.',
     invoiceTemplates: 'Pick the invoice layout and style used for new invoices.',
     backup: 'Download a ZIP of all your CSV files, restore from one, and set a backup reminder.',
     bank: 'Manage bank transfer and UPI payment details printed on invoices.',
@@ -6595,7 +7262,7 @@ function openEditor(sec) {
     terms: 'Manage the terms and conditions shown on invoices.'
   };
   highlightEditorSection(sec);
-  $('#topbarTitle').textContent = sec === 'seller' ? 'Seller Info'
+  $('#topbarTitle').textContent = extraPage ? extraPage.title : sec === 'seller' ? 'Seller Info'
     : sec === 'bank' ? 'Bank & UPI'
       : sec === 'customerDirectory' ? 'Customer Details'
     : sec === 'itemDirectory' ? 'Item Details'
@@ -6606,9 +7273,10 @@ function openEditor(sec) {
     : sec === 'invoiceArchive' ? 'View All Invoices'
     : sec === 'terms' ? 'Terms & Conditions'
         : SECT[sec]?.[0] || 'Invoice settings';
-  $('#topbarIntro').textContent = descriptions[sec] || '';
-  const content = sec === 'items' ? itemsEditor()
-    : sec === 'seller' || sec === 'bank' || sec === 'terms' ? profileDirectoryHTML(sec)
+  $('#topbarIntro').textContent = extraPage ? extraPage.intro : descriptions[sec] || '';
+  const content = extraPage ? extraPage.html : sec === 'items' ? itemsEditor()
+    : sec === 'seller' ? profileDirectoryHTML(sec)   // each seller's signature is in its Add / Edit drawer
+    : sec === 'bank' || sec === 'terms' ? profileDirectoryHTML(sec)
       : sec === 'customerDirectory' ? customerDirectoryHTML()
         : sec === 'itemDirectory' ? itemDirectoryHTML()
           : sec === 'invoiceTemplates' ? invoiceTemplatesHTML()
@@ -6619,12 +7287,36 @@ function openEditor(sec) {
           : (sec === 'meta' ? '<div class="meta-fields-grid">' : '') + SECT[sec][1].map(field => fieldHTML(sec, field)).join('') + (sec === 'meta' ? '</div>' + numberingSettingsHTML() : '');
   refreshCsvConnectionStatus();
   $('#edBody').innerHTML = `<section class="dashboard-card">${content}</section>`;
+  if (toSignature) {   // the signature is edited with the seller: open the active seller's Edit drawer
+    const active = activeProfileIndex('seller');
+    if (active >= 0) openProfileDrawer('seller', active);
+  }
   if (sec === 'invoiceTemplates') fitTemplatePreviews();
   updateBackupReminder();
   // The CSV import panel is hidden by default. A "Show CSV import" button in the top right of the "Add …" card opens it inside that card, under the form fields.
   const csvImportControls = $('#edBody .customer-import-controls');
   const addHeading = $('#edBody .customer-add-form .customer-directory-heading');
-  if (csvImportControls && addHeading) {
+  const drawerBody = $('#edBody .add-drawer-form .customer-drawer-body');
+  if (csvImportControls && drawerBody) {   // pages with an "Add …" drawer: the CSV import sits at the bottom of the drawer
+    const panel = document.createElement('div');
+    panel.id = 'dashboardCsvImport';
+    panel.className = 'dashboard-csv-import';
+    panel.hidden = true;
+    panel.append(csvImportControls);
+    // "— or —" and a card that says what it is: import many at once from a spreadsheet (CSV).
+    const heading = csvImportControls.querySelector('.customer-import-heading strong')?.textContent || '';
+    const noun = (heading.match(/^Import (.+?) from/) || [])[1] || 'records';
+    const callout = document.createElement('div');
+    callout.className = 'csv-import-callout';
+    callout.innerHTML = `<div class="csv-or"><span>or</span></div>
+      <button type="button" id="btnToggleCsvImport" class="csv-import-card" aria-controls="dashboardCsvImport" aria-expanded="false">
+        <span class="csv-import-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8.5 12h7M8.5 15.5h7M12 12v7"/></svg></span>
+        <span class="csv-import-text"><b>Import many ${esc(noun)} at once</b><small>Have a list in Excel or Google Sheets? Fill our ready-made CSV template and upload it. No typing one by one.</small></span>
+        <span class="csv-import-chev" aria-hidden="true">▾</span>
+      </button>`;
+    callout.append(panel);
+    drawerBody.append(callout);
+  } else if (csvImportControls && addHeading) {
     const panel = document.createElement('div');
     panel.id = 'dashboardCsvImport';
     panel.className = 'dashboard-csv-import';
@@ -6727,6 +7419,16 @@ function validateSetupStep() {
       missing[0]?.focus();
       $('#edBody .setup-wizard-error').textContent = 'Enter your business name, address, and seller state to continue.';
       return false;
+    }
+    for (const [path, check] of [['seller.mobile', phoneProblem], ['seller.email', emailProblem]]) {
+      const input = $(`#edBody [data-p="${path}"]`);
+      const problem = input ? check(input.value) : '';
+      if (problem) {
+        markContactField(input, problem);
+        input.focus();
+        $('#edBody .setup-wizard-error').textContent = problem;
+        return false;
+      }
     }
   }
   return true;
@@ -6938,7 +7640,7 @@ function renderOnboarding(error = '') {
       </div>
       <div class="onboard-row">
         ${onboardField('Phone', 'seller.mobile', { placeholder: 'Mobile number', attrs: 'inputmode="tel"' })}
-        ${onboardField('Email', 'seller.email', { type: 'email', placeholder: 'name@example.com' })}
+        ${onboardField('Email', 'seller.email', { placeholder: 'name@example.com', attrs: 'inputmode="email"' })}
       </div>
       <div class="onboard-field"><label class="form-label">Logo <span class="text-muted">(optional)</span></label>
         <input class="form-control" type="file" accept="image/*" data-ob-logo>${logo}</div>
@@ -7135,15 +7837,85 @@ $('#onboardModal').addEventListener('hidden.bs.modal', async () => {
   render();
 });
 
+document.addEventListener('change', e => {
+  const input = e.target.closest?.('.upload-field .upload-input');
+  const name = input?.closest('.upload-field').querySelector('[data-upload-name]');
+  if (name && input.files?.[0]) { name.textContent = `✓ ${input.files[0].name}`; name.classList.add('is-set'); }
+});
+document.addEventListener('change', e => {   // a chosen picture shows in the preview at once
+  const input = e.target.closest?.('.picture-field .upload-input');
+  const preview = input?.closest('.picture-field').querySelector('[data-picture-preview]');
+  if (!preview || !input.files?.[0] || !/^image\//.test(input.files[0].type)) return;
+  const url = URL.createObjectURL(input.files[0]);
+  preview.classList.remove('is-empty');
+  preview.innerHTML = `<img src="${url}" alt="">`;
+  const removeFlag = input.closest('.picture-field').querySelector('input[type=hidden][name$="__remove"]');
+  if (removeFlag) removeFlag.value = '';
+});
+document.addEventListener('click', e => {   // Remove in the Edit drawer: cleared when the drawer is saved
+  const button = e.target.closest?.('[data-picture-remove]');
+  if (!button) return;
+  const field = button.closest('.picture-field');
+  field.querySelector(`input[name="${button.dataset.pictureRemove}__remove"]`).value = '1';
+  field.querySelector('.upload-input').value = '';
+  const preview = field.querySelector('[data-picture-preview]');
+  preview.classList.add('is-empty');
+  preview.innerHTML = '<span>Removed</span>';
+  const hint = field.querySelector('[data-upload-name]');
+  hint.textContent = 'Removed when you save';
+  hint.classList.remove('is-set');
+});
+document.addEventListener('input', e => {   // HSN/SAC hint: updates while typing
+  const input = e.target;
+  if (input?.name !== 'hsn') return;
+  const hint = input.parentElement?.querySelector('[data-hsn-hint]');
+  if (hint) hint.outerHTML = hsnHintHTML(input.value);
+});
+document.addEventListener('dragover', e => { const drop = e.target.closest?.('.upload-drop'); if (drop) drop.classList.add('is-over'); });
+document.addEventListener('dragleave', e => { const drop = e.target.closest?.('.upload-drop'); if (drop) drop.classList.remove('is-over'); });
+document.addEventListener('drop', e => { const drop = e.target.closest?.('.upload-drop'); if (drop) drop.classList.remove('is-over'); });
+
+/* ---------- "Add …" drawers (sellers, bank, terms, customers): open from the button above the list ---------- */
+let addDrawerTrigger = null;
+function openAddDrawer(id) {
+  const drawer = document.getElementById(id), backdrop = document.getElementById(`${id}Backdrop`);
+  if (!drawer) return;
+  addDrawerTrigger = document.activeElement;
+  drawer.inert = false;
+  drawer.setAttribute('aria-hidden', 'false');
+  drawer.classList.add('is-open');
+  if (backdrop) { backdrop.hidden = false; requestAnimationFrame(() => backdrop.classList.add('is-open')); }
+  setTimeout(() => drawer.querySelector('input:not([type=file]):not([type=hidden]), textarea, select')?.focus(), 260);   // after it has slid in
+}
+function closeAddDrawer() {
+  const drawer = document.querySelector('.add-drawer.is-open');
+  if (!drawer) return;
+  drawer.classList.remove('is-open');
+  drawer.inert = true;
+  drawer.setAttribute('aria-hidden', 'true');
+  const backdrop = document.getElementById(`${drawer.id}Backdrop`);
+  if (backdrop) { backdrop.classList.remove('is-open'); backdrop.hidden = true; }
+  if (addDrawerTrigger?.isConnected) addDrawerTrigger.focus();
+  addDrawerTrigger = null;
+}
+document.addEventListener('click', e => {
+  const opener = e.target.closest('[data-add-drawer-open]');
+  if (opener) openAddDrawer(opener.dataset.addDrawerOpen);
+  else if (e.target.closest('[data-add-drawer-close]')) closeAddDrawer();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAddDrawer(); });
+
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
   const t = e.target;
   if (t.closest('#btnToggleCsvImport')) {
+    const button = t.closest('#btnToggleCsvImport');
     const importSection = $('#dashboardCsvImport');
     importSection.hidden = !importSection.hidden;
     const expanded = !importSection.hidden;
-    t.closest('#btnToggleCsvImport').textContent = expanded ? 'Hide CSV import' : 'Show CSV import';
-    t.closest('#btnToggleCsvImport').setAttribute('aria-expanded', String(expanded));
+    if (!button.querySelector('.csv-import-text')) button.textContent = expanded ? 'Hide CSV import' : 'Show CSV import';   // the small button on pages without a drawer
+    button.setAttribute('aria-expanded', String(expanded));
+    if (expanded) requestAnimationFrame(() => importSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
     return;
   }
   const surface = invoiceSurface();
@@ -7208,6 +7980,13 @@ document.addEventListener('click', async e => {
     pendingActionConfirmation = null;
     bootstrap.Modal.getOrCreateInstance('#actionConfirmModal').hide();
     if (action) await action();
+    return;
+  }
+  if (t.closest('#btnOverrideToCreditNote')) {
+    const index = overrideExistingIndex;
+    resolveInvoiceOverride(false);
+    bootstrap.Modal.getOrCreateInstance($('#invoiceOverrideModal')).hide();
+    if (index >= 0) setTimeout(() => openCreditNoteDrawer(index), 300);
     return;
   }
   if (t.closest('#btnConfirmInvoiceOverride')) {
@@ -7374,7 +8153,7 @@ document.addEventListener('click', async e => {
   }
   const archiveTabButton = t.closest('[data-archive-tab]');
   if (archiveTabButton) {
-    archiveTab = ['draft', 'quotation'].includes(archiveTabButton.dataset.archiveTab) ? archiveTabButton.dataset.archiveTab : 'saved';
+    archiveTab = ['draft', 'quotation', 'creditnote'].includes(archiveTabButton.dataset.archiveTab) ? archiveTabButton.dataset.archiveTab : 'saved';
     directoryPagination.invoice.page = 1;
     openEditor('invoiceArchive');
     return;
@@ -7396,10 +8175,15 @@ document.addEventListener('click', async e => {
     const index = Number(t.closest('[data-invoice-delete]').dataset.invoiceDelete);
     const invoice = archivedInvoices[index];
     if (!invoice) return;
+    const notes = invoice.status === 'saved' ? creditNotesFor(invoice.invoiceNo) : [];
+    if (notes.length) {
+      showToast(`Invoice ${invoice.invoiceNo} has credit note${notes.length === 1 ? '' : 's'} ${notes.map(n => n.invoiceNo).join(', ')}. Delete ${notes.length === 1 ? 'it' : 'them'} first (Credit Notes tab).`, { type: 'error', duration: 8000 });
+      return;
+    }
     confirmDestructiveAction({
-      title: 'Delete this invoice?',
+      title: invoice.status === 'creditnote' ? 'Delete this credit note?' : 'Delete this invoice?',
       message: `${invoiceLabel(invoice)}${invoice.customerName ? ` for ${invoice.customerName}` : ''} will be deleted from invoices.csv.`,
-      confirmLabel: 'Delete Invoice',
+      confirmLabel: invoice.status === 'creditnote' ? 'Delete Credit Note' : 'Delete Invoice',
       action: () => deleteArchivedInvoice(index)
     });
     return;
@@ -7580,7 +8364,7 @@ document.addEventListener('click', async e => {
   }
   if (t.closest('[data-customer-template]')) {
     try {
-      downloadCustomerCsv([], 'customers-template.csv');
+      downloadCustomerCsv(null, 'customers-template.csv');
     } catch (error) {
       console.error('Could not download the customer CSV template.', error);
       const status = $('#customerImportStatus');
@@ -8107,12 +8891,6 @@ document.addEventListener('click', e => {
     setDiscount({ type, value: value ? String(+value.toFixed(type === 'amount' ? 2 : 4)) : '' });
     return;
   }
-  const basisButton = e.target.closest?.('[data-disc-basis]');
-  if (basisButton) {
-    const basis = basisButton.dataset.discBasis === 'final' ? 'final' : 'taxable';
-    if ((S.discount?.basis || 'taxable') !== basis) setDiscount({ basis });   // the rupees typed keep their number; what they apply to changes
-    return;
-  }
   const chip = e.target.closest?.('[data-disc-chip]');
   if (chip) { setDiscount({ type: 'percent', value: chip.dataset.discChip }); return; }
   if (e.target.closest?.('[data-disc-clear]')) setDiscount({ value: '' });
@@ -8294,7 +9072,36 @@ $('#edBody').addEventListener('click', e => {
 
 
 $('#invoiceCustomerForm').addEventListener('change', e => {
-  if (e.target.name === 'shipSame') $('[data-customer-shipping]').hidden = e.target.checked;
+  if (e.target.name !== 'shipSame') return;
+  $('[data-customer-shipping]').hidden = e.target.checked;
+  if (e.target.checked) return;
+  // Unticked: an empty shipping address is filled from the customer's saved one (typed text is never replaced).
+  const form = e.target.form;
+  const field = name => form.elements.namedItem(name);
+  if (String(field('shipping').value || '').trim()) return;
+  const saved = savedShippingFor({ name: field('name').value, gstin: field('gstin').value, shippingAddresses: S.customer?.shippingAddresses });
+  if (!saved) return;
+  field('shipping').value = saved.address || '';
+  if (!String(field('shippingPhone').value || '').trim()) field('shippingPhone').value = saved.phone || '';
+  if (!String(field('shippingEmail').value || '').trim()) field('shippingEmail').value = saved.email || '';
+});
+
+// View All Invoices: "Money Owed" card and the payment-status dropdown
+function setArchivePayFilter(value, scrollToTable = false) {
+  archivePayFilter = ARCHIVE_PAY_FILTERS.some(([key]) => key === value) ? value : 'all';
+  archiveTab = 'saved';
+  directoryPagination.invoice.page = 1;
+  openEditor('invoiceArchive');
+  if (scrollToTable) requestAnimationFrame(() => $('#invoiceArchiveTabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
+$('#edBody').addEventListener('click', e => {
+  if (!e.target.closest('[data-invoice-pay-kpi]')) return;
+  if (e.target.closest('[data-invoice-overdue-kpi]')) { setArchivePayFilter(archiveTab === 'saved' && archivePayFilter === 'overdue' ? 'all' : 'overdue', true); return; }
+  setArchivePayFilter(archiveTab === 'saved' && archivePayFilter === 'due' ? 'all' : 'due', true);
+});
+$('#edBody').addEventListener('change', e => {
+  const select = e.target.closest('[data-invoice-pay-filter]');
+  if (select) setArchivePayFilter(select.value);
 });
 
 $('#edBody').addEventListener('input', e => {
@@ -8792,6 +9599,8 @@ function startNewInvoice() {
   delete S.quoteRef;
   delete S.draftId;
   S.watermark = 'paid';
+  delete S.paidAmount;   // "Part paid": a new invoice starts with no amount received
+  delete S.useCredit;    // a new invoice uses the customer's credit (if any) unless it is unticked
   S.paper = '';   // follow the default paper size again
   S.round = roundOffDefault;
   const today = todayISO();
@@ -8872,6 +9681,8 @@ async function disconnectDatabase() {
   });
   invoiceCsvHandle = null;
   archivedInvoices = [];
+  disconnectPayments();
+  disconnectPurchaseFiles();
   csvDirectoryHandle = null;
   csvConnectionNotice = '';
   refreshCsvConnectionStatus();
@@ -9225,10 +10036,21 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const select = e.target.closest?.('[data-shipto]');
   if (!select) return;
-  const address = normalizeShipAddresses(S.customer.shippingAddresses)[+select.value];
+  if (select.value === 'other') {   // another address: the customer drawer opens with "same as billing" unticked
+    render();   // the dropdown shows the current choice again until the drawer is saved
+    openCustomerDrawer('edit');
+    const form = $('#invoiceCustomerForm');
+    const box = form.elements.namedItem('shipSame');
+    if (box.checked) { box.checked = false; box.dispatchEvent(new Event('change', { bubbles: true })); }
+    setTimeout(() => form.elements.namedItem('shipping').focus(), 260);
+    return;
+  }
+  const options = customerShipOptions(S.customer);
+  const address = options[+select.value];
   if (select.value === '' || !address) {
     S.customer.shipSame = true;
   } else {
+    S.customer.shippingAddresses = options;   // keep the invoice's copy of the customer up to date
     S.customer.shipSame = false;
     S.customer.shipping = address.address;
     S.customer.shippingPhone = address.phone || '';
@@ -9280,7 +10102,10 @@ document.addEventListener('change', e => {
    Works when the app is opened from https:// or http://localhost (not from a double-clicked file). */
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch(error => console.warn('Offline start is not available.', error));
+    // updateViaCache 'none': the browser never uses a stored copy of sw.js, so a new version is found on every start.
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(registration => registration.update())
+      .catch(error => console.warn('Offline start is not available.', error));
   });
 }
 let installPromptEvent = null;

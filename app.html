@@ -67,6 +67,25 @@
         </svg>
         Item Details
       </button>
+      <div class="sidebar-group-label">Purchases &amp; Expenses</div>
+      <button class="nav-item" data-edit="purchases" id="nav-purchases">
+        <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path d="M3 3a1 1 0 000 2h1.2l1.7 8.1A2 2 0 007.9 15H15a1 1 0 100-2H7.9l-.2-1H15a1 1 0 00.97-.76l1.5-6A1 1 0 0016.5 4H6.2l-.25-1.2A1 1 0 005 2H3zm5 14.5a1.5 1.5 0 103 0 1.5 1.5 0 00-3 0zm6 0a1.5 1.5 0 103 0 1.5 1.5 0 00-3 0z" />
+        </svg>
+        Purchase Bills
+      </button>
+      <button class="nav-item" data-edit="suppliers" id="nav-suppliers">
+        <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path d="M2 6.5 10 2l8 4.5V8H2V6.5zM3 9h2v6H3V9zm4 0h2v6H7V9zm4 0h2v6h-2V9zm4 0h2v6h-2V9zM2 16h16v2H2v-2z" />
+        </svg>
+        Suppliers
+      </button>
+      <button class="nav-item" data-edit="expenses" id="nav-expenses">
+        <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path d="M4 2h12a1 1 0 011 1v15l-2.5-1.5L12 18l-2-1.5L8 18l-2.5-1.5L3 18V3a1 1 0 011-1zm2 4v2h8V6H6zm0 4v2h5v-2H6z" />
+        </svg>
+        Expenses
+      </button>
     </nav>
 
     <div class="sidebar-section-label">Settings</div>
@@ -105,12 +124,6 @@
               <path fill-rule="evenodd" d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 6a1 1 0 011-1h6a1 1 0 110 2H7a1 1 0 01-1-1zm1 3a1 1 0 100 2h6a1 1 0 100-2H7z" clip-rule="evenodd" />
             </svg>
             Terms &amp; Conditions
-          </button>
-          <button class="nav-item" data-edit="sign" id="nav-sign">
-            <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-              <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
-            </svg>
-            Signature
           </button>
         </div>
       </div>
@@ -331,7 +344,7 @@
         <label class="customer-drawer-field">Customer name<input class="form-control" name="name" required maxlength="200" autocomplete="organization" placeholder="Enter customer name"></label>
         <label class="customer-drawer-field">GSTIN<input class="form-control" name="gstin" maxlength="30" placeholder="Enter GSTIN (optional)"><span class="gstin-hint d-block" data-gstin-hint></span></label>
         <label class="customer-drawer-field">Billing phone<input class="form-control" name="phone" type="tel" maxlength="50" autocomplete="tel" placeholder="Enter phone number"></label>
-        <label class="customer-drawer-field">Billing email<input class="form-control" name="email" type="email" maxlength="254" autocomplete="email" placeholder="Enter email address"></label>
+        <label class="customer-drawer-field">Billing email<input class="form-control" name="email" type="text" inputmode="email" maxlength="254" autocomplete="email" placeholder="Enter email address"></label>
         <label class="customer-drawer-field">Billing address<textarea class="form-control" name="billing" rows="3" required maxlength="500" autocomplete="street-address" placeholder="Enter billing address"></textarea></label>
         <label class="form-check customer-drawer-same">
           <input class="form-check-input" type="checkbox" name="shipSame">
@@ -340,7 +353,7 @@
         <div class="customer-drawer-shipping" data-customer-shipping>
           <label class="customer-drawer-field">Shipping address<textarea class="form-control" name="shipping" rows="3" maxlength="500" placeholder="Enter shipping address"></textarea></label>
           <label class="customer-drawer-field">Shipping phone<input class="form-control" name="shippingPhone" type="tel" maxlength="50" placeholder="Enter shipping phone number"></label>
-          <label class="customer-drawer-field">Shipping email<input class="form-control" name="shippingEmail" type="email" maxlength="254" placeholder="Enter shipping email address"></label>
+          <label class="customer-drawer-field">Shipping email<input class="form-control" name="shippingEmail" type="text" inputmode="email" maxlength="254" placeholder="Enter shipping email address"></label>
         </div>
         <div class="customer-drawer-error" id="customerDrawerError" role="alert" hidden></div>
       </div>
@@ -370,6 +383,184 @@
         <button type="submit" class="btn btn-primary" id="directoryDrawerSubmit">Save changes</button>
       </footer>
     </form>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print" id="paymentDrawerBackdrop" data-payment-close hidden></div>
+  <aside class="customer-drawer profile-drawer payment-drawer no-print" id="paymentDrawer" role="dialog" aria-modal="true" aria-labelledby="paymentDrawerTitle" aria-hidden="true" inert>
+    <form id="paymentForm" class="customer-drawer-form" novalidate>
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="paymentDrawerTitle">Record payment</h2>
+          <p id="paymentDrawerIntro"></p>
+        </div>
+        <button type="button" class="btn-close" data-payment-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body">
+        <div id="paymentSummary"></div>
+        <div class="profile-drawer-grid" id="paymentFields"></div>
+        <div class="customer-drawer-error" id="paymentError" role="alert" hidden></div>
+        <div id="paymentHistory"></div>
+      </div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-payment-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="paymentSubmit">Save payment</button>
+      </footer>
+    </form>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print credit-note-backdrop" id="billPayBackdrop" data-bill-pay-close hidden></div>
+  <aside class="customer-drawer profile-drawer payment-drawer credit-note-drawer no-print" id="billPayDrawer" role="dialog" aria-modal="true" aria-labelledby="billPayTitle" aria-hidden="true" inert>
+    <form id="billPayForm" class="customer-drawer-form" novalidate>
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="billPayTitle">Pay supplier</h2>
+          <p id="billPayIntro"></p>
+        </div>
+        <button type="button" class="btn-close" data-bill-pay-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body">
+        <div id="billPaySummary"></div>
+        <div class="profile-drawer-grid" id="billPayFields"></div>
+        <div class="customer-drawer-error" id="billPayError" role="alert" hidden></div>
+        <div id="billPayHistory"></div>
+      </div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bill-pay-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="billPaySubmit">Save payment</button>
+      </footer>
+    </form>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print supplier-purch-backdrop" id="supplierPurchBackdrop" data-spd-close hidden></div>
+  <aside class="customer-drawer supplier-purch-drawer no-print" id="supplierPurchDrawer" role="dialog" aria-modal="true" aria-labelledby="spdTitle" aria-hidden="true" inert>
+    <div class="customer-drawer-form">
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="spdTitle">Supplier</h2>
+          <p id="spdIntro"></p>
+        </div>
+        <button type="button" class="btn-close" data-spd-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body" id="spdBody"></div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-spd-close>Close</button>
+        <button type="button" class="btn btn-primary" id="spdMakeBill">Make final bill</button>
+      </footer>
+    </div>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print debit-note-backdrop" id="debitNoteBackdrop" data-dn-close hidden></div>
+  <aside class="customer-drawer debit-note-drawer no-print" id="debitNoteDrawer" role="dialog" aria-modal="true" aria-labelledby="dnTitle" aria-hidden="true" inert>
+    <form id="dnForm" class="customer-drawer-form" novalidate>
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="dnTitle">Return goods (debit note)</h2>
+          <p id="dnIntro"></p>
+        </div>
+        <button type="button" class="btn-close" data-dn-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body" id="dnBody"></div>
+      <div class="customer-drawer-error mx-4" id="dnError" role="alert" hidden></div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-dn-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="dnSubmit">Save debit note</button>
+      </footer>
+    </form>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print" id="expenseBackdrop" data-expense-close hidden></div>
+  <aside class="customer-drawer profile-drawer expense-drawer no-print" id="expenseDrawer" role="dialog" aria-modal="true" aria-labelledby="expenseTitle" aria-hidden="true" inert>
+    <form id="expenseForm" class="customer-drawer-form" novalidate>
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="expenseTitle">Add an expense</h2>
+          <p>Rent, electricity, salaries, transport and other running costs.</p>
+        </div>
+        <button type="button" class="btn-close" data-expense-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body" id="expenseBody"></div>
+      <div class="customer-drawer-error mx-4" id="expenseError" role="alert" hidden></div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-expense-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="expenseSubmit">Save expense</button>
+      </footer>
+    </form>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print" id="purchaseBackdrop" data-purchase-close hidden></div>
+  <aside class="customer-drawer purchase-drawer no-print" id="purchaseDrawer" role="dialog" aria-modal="true" aria-labelledby="purchaseDrawerTitle" aria-hidden="true" inert>
+    <form id="purchaseForm" class="customer-drawer-form" novalidate>
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="purchaseDrawerTitle">New purchase bill</h2>
+          <p id="purchaseDrawerIntro"></p>
+        </div>
+        <button type="button" class="btn-close" data-purchase-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body" id="purchaseBody"></div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-purchase-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="purchaseSubmit">Save purchase bill</button>
+      </footer>
+    </form>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print credit-note-backdrop" id="cancelInvoiceBackdrop" data-cancel-close hidden></div>
+  <aside class="customer-drawer credit-note-drawer cancel-invoice-drawer no-print" id="cancelInvoiceDrawer" role="dialog" aria-modal="true" aria-labelledby="cancelInvoiceTitle" aria-hidden="true" inert>
+    <form id="cancelInvoiceForm" class="customer-drawer-form" novalidate>
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="cancelInvoiceTitle">Cancel invoice</h2>
+          <p id="cancelInvoiceIntro"></p>
+        </div>
+        <button type="button" class="btn-close" data-cancel-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body" id="cancelInvoiceBody"></div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-cancel-close>Keep invoice</button>
+        <button type="submit" class="btn btn-danger" id="cancelInvoiceSubmit">Cancel invoice</button>
+      </footer>
+    </form>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print credit-note-backdrop" id="creditNoteBackdrop" data-cn-close hidden></div>
+  <aside class="customer-drawer profile-drawer credit-note-drawer no-print" id="creditNoteDrawer" role="dialog" aria-modal="true" aria-labelledby="creditNoteTitle" aria-hidden="true" inert>
+    <form id="creditNoteForm" class="customer-drawer-form" novalidate>
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="creditNoteTitle">New credit note</h2>
+          <p id="creditNoteIntro"></p>
+        </div>
+        <button type="button" class="btn-close" data-cn-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body" id="creditNoteBody"></div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-cn-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="creditNoteSubmit">Save credit note</button>
+      </footer>
+    </form>
+  </aside>
+
+  <div class="customer-drawer-backdrop no-print" id="statementDrawerBackdrop" data-statement-close hidden></div>
+  <aside class="customer-drawer statement-drawer no-print" id="statementDrawer" role="dialog" aria-modal="true" aria-labelledby="statementDrawerTitle" aria-hidden="true" inert>
+    <div class="customer-drawer-form">
+      <header class="customer-drawer-header">
+        <div>
+          <h2 id="statementDrawerTitle">Statement</h2>
+          <p id="statementDrawerIntro"></p>
+        </div>
+        <button type="button" class="btn-close" data-statement-close aria-label="Close"></button>
+      </header>
+      <div class="customer-drawer-body" id="statementBody">
+        <div id="statementControls"></div>
+        <div class="statement-paper" id="statementPaper"></div>
+      </div>
+      <footer class="customer-drawer-footer">
+        <button type="button" class="btn btn-outline-secondary" data-statement-close>Close</button>
+        <button type="button" class="btn btn-outline-primary" data-statement-download>Download PDF</button>
+        <button type="button" class="btn btn-success" data-statement-share>Share PDF</button>
+      </footer>
+    </div>
   </aside>
 
   <div class="customer-drawer-backdrop no-print" id="templateDrawerBackdrop" hidden></div>
@@ -489,6 +680,7 @@
         <div>
           <h2 id="invoicePreviewTitle">Invoice preview</h2>
           <p id="invoicePreviewIntro">Saved invoice details.</p>
+          <div id="invoicePreviewVersions" class="preview-versions" hidden></div>
         </div>
         <button type="button" class="btn-close" data-invoice-preview-close aria-label="Close invoice preview"></button>
       </header>
@@ -502,6 +694,9 @@
           <button type="button" class="btn btn-primary" id="btnEditArchivedInvoice">Edit</button>
           <button type="button" class="btn btn-primary" id="btnEditQuotation" hidden>Edit Quotation</button>
           <button type="button" class="btn btn-success" id="btnConvertQuotation" hidden>Convert to Invoice</button>
+          <button type="button" class="btn btn-outline-danger" id="btnCreditNoteFromInvoice" hidden title="Goods returned, a wrong rate, or a discount after the sale">Credit note</button>
+          <button type="button" class="btn btn-outline-secondary" id="btnCancelInvoice" hidden title="For an invoice that should not have existed">Cancel invoice</button>
+          <button type="button" class="btn btn-outline-success" id="btnRestoreInvoice" hidden>Restore invoice</button>
           <button type="button" class="btn btn-outline-primary" id="btnPrintArchivedInvoice">Print Invoice</button>
           <button type="button" class="btn btn-success" id="btnSavePrintDraftInvoice" hidden>Save &amp; Print Invoice</button>
         </div>
@@ -671,6 +866,7 @@
         <div class="modal-body" id="invoiceOverrideMessage"></div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">No</button>
+          <button type="button" class="btn btn-outline-primary" id="btnOverrideToCreditNote" hidden>Make a credit note instead</button>
           <button type="button" class="btn btn-primary" id="btnConfirmInvoiceOverride">Yes, Override</button>
         </div>
       </div>
@@ -720,6 +916,11 @@
   <script src="lib/jszip.min.js"></script>
   <script src="i18n.js"></script>
   <script src="folder-data.js"></script>
+  <script src="payments.js"></script>
+  <script src="statement.js"></script>
+  <script src="creditnotes.js"></script>
+  <script src="purchases.js"></script>
+  <script src="expenses.js"></script>
   <script src="app.js"></script>
 </body>
 

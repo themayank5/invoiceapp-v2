@@ -1,0 +1,140 @@
+InvoiceGen - Features (short summary)
+=====================================
+Offline GST invoice, purchase and expense app for small businesses. Works in Chrome / Edge, installs like a desktop app.
+All data stays on your own computer, in CSV files in a folder you choose.
+
+
+1. GETTING STARTED
+------------------
+- Welcome window on the first visit: "Set up my business" or "Try it with sample data"
+- Create a data folder in 3 steps: data folder > your business > payment details
+- "I already have a data folder" for a new browser or computer; the folder reconnects by itself later
+- Sample data as a downloadable folder (zip); a yellow bar shows while it is connected, with "Disconnect sample data"
+- Guide page (English and Hindi) with install steps and the sample download
+- Installable app, starts offline, checks for a new version on every start, Refresh button in the installed app
+
+
+2. INVOICES AND QUOTATIONS
+--------------------------
+- GST tax invoices and quotations (quotation can be turned into an invoice)
+- 5 invoice layouts: Classic, Modern, Minimal, Corporate, Elegant
+- CGST + SGST or IGST worked out from the place of supply
+- Price mode: GST added on top, or GST included in the rate
+- Discount in % or Rs (taken off before GST), round off total
+- Paid / Not paid stamp, Draft stamp for drafts
+- UPI QR code (optionally with the invoice amount)
+- Ship to: same as billing, a saved shipping address, or another address
+- Paper sizes A4 to 58 mm receipts, number of copies, Original / Duplicate labels
+- Print, save as PDF, share on WhatsApp
+- Save as draft; Save & Print
+- Invoice numbers by financial year (INV/26-27/001, QTN/26-27/001), kept per data folder, never reused
+- Amount in words, tax breakdown, stock limit (cannot sell more than in stock)
+
+
+3. BUSINESS SETUP
+-----------------
+- Several seller profiles, each with its own logo and signature
+- Bank & UPI profiles, sets of terms and conditions
+- Add / Edit in drawers from the right; CSV import inside the drawer
+- Invoice templates page; invoice details and numbering settings
+
+
+4. CUSTOMERS
+------------
+- Customer list with summary cards (total, active, top customer, new, inactive, missing details)
+- Several contacts and shipping addresses per customer
+- Retail or wholesale price list per customer
+- Active / inactive, filters, search, sorting, bulk actions, CSV import and export
+- Customer detail panel with billing history; start an invoice for a customer
+
+
+5. ITEMS AND STOCK
+------------------
+- Item list with summary cards (best seller, top revenue, not sold, low stock, missing details)
+- HSN/SAC, unit, GST %, purchase price, retail price, wholesale price (the same names everywhere)
+- Margin shown under the retail and the wholesale price
+- Stock tracking with Low / Very low / Out badges; stock goes down when an invoice is saved and up with purchases
+- CSV import with a one-row template; unknown units or GST rates are reported, not changed silently
+- Filters (low stock, not sold in 90 days, missing / invalid HSN, old GST rate, duplicates), sorting, CSV import
+
+
+6. CHECKS THAT CATCH MISTAKES
+-----------------------------
+- GSTIN: format, state code and check character; "May be wrong" + Verify on the GST portal
+- GSTIN state must match the seller state
+- HSN/SAC: 4, 6 or 8 digits; link to the official GST HSN/SAC search
+- Phone numbers: letters cannot be typed; 10-digit Indian number (or with country code)
+- Email addresses: must look like name@example.com
+- IFSC, account number and UPI ID checks
+- Saved-invoice check: lists saved invoices that may have been issued wrongly
+
+
+7. VIEW ALL INVOICES
+--------------------
+- Tabs: Saved invoices, Draft invoices, Quotations, Credit notes (newest first)
+- Payment column (Paid / Part paid / Not paid) with Due soon / Overdue tags, sortable, with a status filter
+- Summary cards (total invoiced, this month, average, money owed), period filter, search
+- View, edit, share, delete; open a quotation or convert it to an invoice
+
+
+8. PAYMENTS AND STATEMENTS
+--------------------------
+- Record payments received: amount, date, cash / UPI / bank / cheque / card, reference no.; part payments
+- Due date per invoice; Overdue tag after it
+- Money owed per customer in Customer Details
+- Customer statement (invoices, payments, credit notes, running balance) as a PDF to download or share
+
+
+9. CREDIT NOTES AND CANCELLED INVOICES
+--------------------------------------
+- Credit note (CN/26-27/001) against a saved invoice: goods returned, rate difference or other adjustment
+- Returned goods go back into stock; money refunded or kept as the customer's credit
+- Customer credit is offered on the customer's next invoice
+- Cancel an invoice (kept with a Cancelled stamp, stock comes back), restore it
+
+
+10. PURCHASES AND SUPPLIERS
+---------------------------
+- Suppliers with GSTIN, phone and address; CSV import
+- Purchase bills: stock goes up, purchase price updated, GST paid recorded as input tax credit
+- Due dates and payments to suppliers; You Owe total and overdue bills
+- Add a new item straight from a bill line
+- Challans: each delivery adds stock now; advances can be paid; at month end the ticked challans become one final bill
+- Challan and bill numbers filled in with the supplier's next number
+- Supplier drawer: final bills and every challan with its items
+- Challan summary and supplier statement as PDFs to send to the supplier
+- Returns to a supplier (debit note DN/26-27/001): stock down, bill and GST credit down; refund, take it off another
+  bill, or keep it as owed to you; PDF for the supplier
+- Items bought: what came from which supplier, how much and at what price
+
+
+11. EXPENSES
+------------
+- Rent, electricity, salaries, transport, phone and more, by category (or your own)
+- Amount, date, paid to, how it was paid, note
+- GST bill: the GST inside the amount is worked out; with the supplier's GSTIN it counts as GST credit
+- Cards for this month, this year, GST credit and the biggest category; category filter strip
+
+
+12. REPORTS
+-----------
+- Sales by customer, by item and by month, revenue chart, top customers and items
+- Profit & loss: sales - cost of the goods sold - expenses = net profit
+- GST to pay: GST collected - GST credit on purchases and expenses, by month and by CGST / SGST / IGST
+- GST by rate, profit by item, day book, party-wise totals, receivables (who owes and how late)
+- Every report downloads as CSV, Excel or PDF
+
+
+13. DATA SAFETY
+--------------
+- Trash: deleted invoices, customers and items kept for 30 days; Undo, Restore all, Empty all
+- Restored records go back to their original position
+- Backup & Restore as one ZIP (all data files, including purchases and expenses), with a backup reminder
+- Settings saved in the data folder (app-settings.json); pictures saved in the folder's images/
+
+
+14. LANGUAGE AND DEVICES
+------------------------
+- English and Hindi (whole app and the printed invoice labels)
+- Phone layout: cards instead of tables, folding sections, total bar at the bottom
+- Works offline after the first visit
