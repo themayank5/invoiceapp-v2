@@ -23,7 +23,7 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
 ## 2. Navigation, layout and look
 
-- **Left menu** (dark sidebar) with sections: Workspace, Customer & Item Management, Buying & Spending, Settings. **Purchases & Expenses** (under Buying & Spending) is a menu that opens to Purchase Bills, Suppliers and Expenses (like Business & Invoice Setup); it opens by itself when one of its pages is shown.
+- **Left menu** (dark sidebar) with sections: Workspace, Customer & Item Management, Buying & Spending, Settings. **Reports & GST** is a menu that opens to Reports and GST Return. **Purchases & Expenses** (under Buying & Spending) is a menu that opens to Purchase Bills, Suppliers and Expenses (like Business & Invoice Setup); it opens by itself when one of its pages is shown.
 - Pages: **Generate Invoice**, **View All Invoices**, **Reports**, **Customer Details**, **Item Details**, **Purchase Bills**, **Suppliers**, **Expenses**, **Business & Invoice Setup** (Seller Info, Invoice Details, Bank & UPI, Terms & Conditions, Signature), **Invoice Templates**, **Backup & Restore**, **Trash**.
 - **Drawers**: adding and editing open a drawer from the right. A drawer opened from another drawer sits on top of it (narrower, so the first one shows behind it); **Esc** closes only the top one.
 - **Database button** at the bottom of the sidebar: green "Connected" or red "Not connected", with an upward dropdown to *Connect Database* and *Disconnect Database*.
@@ -253,8 +253,8 @@ Each template changes only the **top** (company, invoice details, customer) and 
 **Debit notes** (goods returned to a supplier, `DN/26-27/001`), kept with the bill:
 - The bill's lines with how many can still go back; date and reason (damaged, wrong item, more than ordered, quality, expired, other).
 - Saving takes the quantities off stock, lowers what you owe on the bill and lowers the GST credit.
-- If more was paid than the goods kept: **they gave the money back** (date, mode, reference), **take it off another unpaid bill** of the same supplier, or **not yet** (the bill shows "Supplier owes you").
-- Each debit note has a PDF for the supplier. Deleting one puts the stock back and removes its refund or moved amount. A bill with debit notes cannot be deleted, or edited below the quantity returned.
+- If more was paid than the goods kept: **they gave the money back** (date, mode, reference), **take it off another unpaid bill** of the same supplier, or **not yet** (the bill shows "Supplier owes you" with **Record refund**: amount, date, mode and reference, in full or in parts; a refund recorded there can be deleted).
+- Each debit note has a PDF for the supplier. Deleting one puts the stock back and removes its refund or moved amount; a refund recorded on it later has to be deleted first. A payment cannot be deleted if more money would then have come back than was paid. A bill with debit notes cannot be deleted, or edited below the quantity returned.
 
 ---
 
@@ -273,6 +273,13 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Profit & loss**: sales before GST − cost of the goods sold (quantity sold × purchase price) − expenses by category = net profit, with a "where the money went" chart. Stock is a cost when it is sold, not when it is bought; the note shows what was bought in the period and warns about items without a purchase price.
 - **GST to pay**: GST collected on sales (after credit notes) − GST credit on purchase bills (less debit notes) and on expenses, by month, and for the whole period by CGST, SGST and IGST. A minus figure is credit carried forward. Bills from suppliers without a GSTIN are shown as GST you cannot claim.
 - **GST by rate**, **Profit by item**, **Day book**, **Party-wise** (click a customer for their invoices) and **Receivables** (section 12).
+- **GST Return page** (its own page next to Reports, with a tab for each return), tab **GSTR-1** (help preparing the return; nothing is sent anywhere):
+  - Monthly or quarterly (QRMP) period; the period just finished is chosen first. A GSTIN picker appears when invoices carry more than one business GSTIN. A "turnover above ₹5 crore" tick asks for 6-digit HSN and allows monthly filing only.
+  - **Problems to fix or check**, with a View button: business or customer GSTIN missing or invalid, place of supply missing, invoice numbers over 16 characters or with other characters than letters, numbers, / and -, repeated numbers, HSN missing or too short, units without a GST unit code, credit notes whose invoice is missing, missing numbers in a series.
+  - **0% items** are marked once as nil-rated, exempt or non-GST (kept in `app-settings.json`).
+  - **Sections:** B2B (table 4), B2C Large (5: other state, no GSTIN, over ₹1 lakh; ₹2.5 lakh before August 2024), B2C Small (7, net of its credit notes), credit notes registered and unregistered (9B), nil-rated / exempt / non-GST (8), HSN summary for B2B and B2C (12), documents issued (13). Drafts and quotations are left out; cancelled invoices are only counted in table 13.
+  - **Downloads:** a ZIP of CSV files with the columns of the GST Returns Offline Tool's own files (release 3.2.4): `b2b,sez,de`, `b2cl`, `b2cs`, `cdnr`, `cdnur`, `exemp`, `hsn(b2b)`, `hsn(b2c)`, `docs` (only sections with figures), with a READ-ME of the steps; and an Excel file for the accountant (summary, problems, one sheet per section). The app does not create the JSON upload file; the GST tool does.
+  - Not covered: exports, SEZ, reverse charge, e-commerce sales, advances, amendments to earlier returns.
 - Every report downloads as **CSV**, **Excel** or **PDF**.
 
 ---
@@ -349,6 +356,5 @@ Still open (from the test report):
 - Some long messages and pop-up dialogs stay in English when the language is Hindi.
 - Needs a Chromium browser (Chrome or Edge) for folder access; no user login or multi-user access; one browser profile and one CSV folder per business.
 - Expenses are recorded as paid; there is no list of unpaid bills for expenses.
-- When a debit note is left as "supplier owes you", a later refund is recorded by deleting the debit note and saving it again with "they gave the money back".
 - Profit & loss uses today's purchase price from Item Details for the cost of goods sold, not the price on the day each item was bought.
 - GST to pay is a guide for the GST return, not a filed return: it does not apply the IGST-first order of using credit, reverse charge or other adjustments.

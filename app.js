@@ -7247,7 +7247,7 @@ function openEditor(sec) {
   edSec = sec;
   $('#dashboardPage').hidden = false;
   $('#sheets').hidden = true;
-  const extraPage = typeof purchasePageFor === 'function' ? purchasePageFor(sec) : null;   // Suppliers, Purchase Bills (purchases.js)
+  const extraPage = (typeof gstrPageFor === 'function' && gstrPageFor(sec)) || (typeof purchasePageFor === 'function' ? purchasePageFor(sec) : null);   // GST Return (gstr1.js); Suppliers, Purchase Bills, Expenses (purchases.js)
   const pageTitle = extraPage ? extraPage.title : sec === 'seller' ? 'Seller Info'
     : sec === 'bank' ? 'Bank & UPI'
       : sec === 'terms' ? 'Terms & Conditions'

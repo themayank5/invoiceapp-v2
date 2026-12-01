@@ -237,6 +237,7 @@ function settingsPayload() {
     numbering: { auto: numbering.auto, prefix: numbering.prefix, counters: numbering.counters, ignored: numbering.ignored },
     language: uiLang,
     roundOffDefault,
+    gstr1: gstr1Settings,
     backup: { lastBackup: backupMeta.lastBackup, reminderDays: backupMeta.reminderDays }
   };
 }
@@ -318,6 +319,7 @@ async function syncSettingsWithFolder() {
   numbering.counters = own.counters && typeof own.counters === 'object' ? { ...own.counters } : {};
   numbering.ignored = Array.isArray(own.ignored) ? [...own.ignored] : [];
   settingsApplying = true; try { saveNumbering(); } finally { settingsApplying = false; }
+  useGstr1Settings(remote?.gstr1);   // the GSTR-1 choices (filing, 0% items) belong to the folder too
   if (!remote) { await writeSettingsFile(); return 'written'; }
   const localSaved = localStorage.getItem(SETTINGS_SAVED_KEY);
   if (!localSaved || (remote.savedAt && remote.savedAt > localSaved)) {

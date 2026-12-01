@@ -9616,3 +9616,108 @@ button.pay-badge-sm.is-notbilled { cursor: pointer; }
   #edBody .invoice-archive-table > tbody > tr > td:nth-child(4), #edBody .invoice-archive-table td.invoice-balance-cell { white-space: nowrap; overflow-wrap: normal; }
   #edBody .report-table .report-party-link { font-size: inherit; text-align: left; }
 }
+
+/* ══════════ GST Return page, GSTR-1 tab ══════════ */
+.gstr1-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin: 0 0 16px; }
+.gstr1-field { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12px; font-weight: 600; color: #64748b; }
+.gstr1-field select { min-width: 200px; }
+.gstr1-check { display: flex; align-items: center; gap: 8px; margin: 0; min-height: 34px; font-size: 13.5px; color: #1e293b; }
+.gstr1-check .form-check-input { margin: 0; flex: 0 0 auto; }
+.gstr1-status { padding: 11px 14px; border-radius: 10px; margin-bottom: 10px; font-size: 14px; }
+.gstr1-status.is-error { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+.gstr1-status.is-warning { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+.gstr1-status.is-ok { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+.gstr1-status.is-empty { background: #f8fafc; border: 1px solid #e2e8f0; color: #475569; }
+.gstr1-problems { list-style: none; margin: 0 0 6px; padding: 0; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+.gstr1-problems li { display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 13.5px; background: #fff; }
+.gstr1-problems li + li { border-top: 1px solid #eef2f7; }
+.gstr1-level { flex: 0 0 auto; min-width: 52px; text-align: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
+.gstr1-problems li.is-error .gstr1-level { background: #fee2e2; color: #b91c1c; }
+.gstr1-problems li.is-warning .gstr1-level { background: #fef3c7; color: #92400e; }
+.gstr1-text { flex: 1 1 auto; min-width: 0; }
+.gstr1-zero { margin-top: 14px; }
+.gstr1-zero-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 8px 0; border-top: 1px solid #eef2f7; }
+.gstr1-zero-row span { min-width: 0; }
+.gstr1-zero-row small { display: block; color: #64748b; }
+.gstr1-zero-row select { width: 180px; flex: 0 0 auto; }
+.gstr1-heading { margin: 22px 0 2px; font-size: 16px; font-weight: 700; color: #1e293b; }
+details.gstr1-section { border: 1px solid #dbe3ee; border-radius: 10px; background: #fff; margin-bottom: 8px; overflow: hidden; }
+details.gstr1-section > summary { display: flex; align-items: center; gap: 14px; padding: 11px 14px; cursor: pointer; list-style: none; }
+details.gstr1-section > summary::-webkit-details-marker { display: none; }
+details.gstr1-section > summary::after { content: '▾'; color: #64748b; transition: transform .15s; }
+details.gstr1-section[open] > summary::after { transform: rotate(180deg); }
+details.gstr1-section[open] > summary { border-bottom: 1px solid #e5eaf1; background: #f8fafc; }
+details.gstr1-section.is-none > summary { opacity: .65; }
+.gstr1-name { flex: 1 1 auto; min-width: 0; }
+.gstr1-name small { display: block; color: #64748b; font-size: 12px; }
+.gstr1-figures { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 18px; font-size: 13px; color: #475569; white-space: nowrap; }
+.gstr1-figures b { color: #0f172a; font-variant-numeric: tabular-nums; }
+.gstr1-body { padding: 10px 12px 12px; }
+.gstr1-table-wrap { overflow-x: auto; }
+.gstr1-table { margin: 0; font-size: 12.5px; }
+.gstr1-table th { white-space: nowrap; }
+.gstr1-link { font-size: inherit; font-weight: 600; white-space: nowrap; }
+.gstr1-none { margin: 0; color: #64748b; font-size: 13px; }
+.gstr1-foot { margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: #f8fafc; border: 1px dashed #cbd5e1; font-size: 13px; color: #475569; line-height: 1.6; }
+@media screen and (max-width: 767px) {
+  .gstr1-controls { flex-direction: column; align-items: stretch; }
+  .gstr1-field select { width: 100%; }
+  .gstr1-problems li { flex-wrap: wrap; }
+  .gstr1-text { flex: 1 1 100%; order: 3; }
+  .gstr1-problems li .btn { margin-left: auto; }
+  .gstr1-zero-row { flex-wrap: wrap; }
+  .gstr1-zero-row select { width: 100%; }
+  details.gstr1-section > summary { flex-wrap: wrap; position: relative; padding-right: 34px; }
+  details.gstr1-section > summary::after { position: absolute; right: 12px; top: 12px; }
+  .gstr1-figures { flex: 1 1 100%; justify-content: flex-start; white-space: normal; }
+}
+/* report tabs: names stay on one line; the row wraps if it must */
+.rp-types { flex-wrap: wrap; }
+.rp-types .archive-tab { white-space: nowrap; padding-left: 12px; padding-right: 12px; }
+@media screen and (min-width: 768px) and (max-width: 1199.98px) {
+  #edBody .gstr1-kpis { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
+.gstr1-download { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 0; padding: 14px 16px; border: 1px solid #bfdbfe; border-radius: 12px; background: #eff6ff; }
+.gstr1-download.has-errors { border-color: #fde68a; background: #fffbeb; }
+.gstr1-download-text { flex: 1 1 280px; min-width: 0; }
+.gstr1-download-text strong { display: block; color: #1e293b; }
+.gstr1-download-text span { font-size: 13px; color: #475569; }
+.gstr1-download-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.gstr1-download-buttons .btn { font-size: 14px; }
+@media screen and (max-width: 767px) { .gstr1-download-buttons, .gstr1-download-buttons .btn { width: 100%; } }
+
+/* == Generate Invoice, 1201px to 1499px (laptops): the item table keeps its columns, with tighter spacing,
+      so Rate, Value and HSN can be read and nothing sticks out of the sheet. Screen only. == */
+@media screen and (min-width: 1201px) and (max-width: 1499.98px) {
+  body:not(.printing) #sheets .sheet table.items { table-layout: fixed; width: 100%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th,
+  body:not(.printing) #sheets .sheet table.items > tbody > tr > td { padding-left: 4px; padding-right: 4px; overflow-wrap: anywhere; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(1) { width: 3%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(2) { width: auto; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(3) { width: 9.5%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(4) { width: 11.5%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(5) { width: 12%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(7) { width: 12.5%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(8) { width: 8.5%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(9) { width: 10%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(10) { width: 11%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th:nth-child(11) { width: 6%; }
+  body:not(.printing) #sheets .sheet table.items > thead > tr > th { font-size: 12px; overflow-wrap: normal; }
+  body:not(.printing) #sheets .sheet table.items > tbody > tr > td:nth-child(9),
+  body:not(.printing) #sheets .sheet table.items > tbody > tr > td:nth-child(10) { font-size: 11px; }
+  body:not(.printing) #sheets .sheet table.items .item-picker-wrap,
+  body:not(.printing) #sheets .sheet table.items .item-search-input,
+  body:not(.printing) #sheets .sheet table.items .inline-hsn,
+  body:not(.printing) #sheets .sheet table.items .inline-gst { width: 100%; min-width: 0; }
+  body:not(.printing) #sheets .sheet table.items .inline-gst { padding: 3px 0 3px 2px; font-size: 11.5px; }
+  body:not(.printing) #sheets .sheet table.items .item-search-input { padding-left: 6px; padding-right: 22px; }
+  body:not(.printing) #sheets .sheet table.items .inline-item-field { min-width: 0; padding-left: 4px; padding-right: 2px; }
+  body:not(.printing) #sheets .sheet table.items .inline-money-field { width: 100%; }
+  body:not(.printing) #sheets .sheet table.items .inline-money-field .inline-item-field { flex: 1 1 0; width: 0; min-width: 0; }
+  body:not(.printing) #sheets .sheet table.items input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+  body:not(.printing) #sheets .sheet table.items input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  body:not(.printing) #sheets .sheet table.items .quantity-unit-picker { display: block; width: 100%; min-width: 0; }
+  body:not(.printing) #sheets .sheet table.items .quantity-unit-toggle { min-width: 0; width: 100%; height: auto; min-height: 32px; gap: 3px; padding-left: 5px; white-space: normal; text-align: left; line-height: 1.2; }
+  body:not(.printing) #sheets .sheet table.items .quantity-unit-label { min-width: 0; white-space: normal; }
+  body:not(.printing) #sheets .sheet table.items .inline-del { min-width: 0; max-width: 100%; padding-left: 0; padding-right: 0; width: 100%; }
+}

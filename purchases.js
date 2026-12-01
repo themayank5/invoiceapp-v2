@@ -208,9 +208,12 @@ function supplyPayState(s) {
   return { state: due <= 0 ? 'paid' : paid > 0 ? 'part' : 'notpaid', paid, due, billed: supplyIsBilled(s) };
 }
 // Goods sent back (debit notes) lower the bill; money the supplier gave back (refund, or adjusted on another bill) lowers what was paid.
+// A debit note holds the refund given when it was saved (refund) and the ones recorded later (refunds).
+const laterRefunds = r => r.refunds || [];
+const dnRefunded = r => money2(money2(r.refund?.amount) + laterRefunds(r).reduce((a, x) => a + money2(x.amount), 0));
 const billReturned = bill => money2((bill.returns || []).reduce((a, r) => a + money2(r.total), 0));
 const billReturnedGst = bill => money2((bill.returns || []).reduce((a, r) => a + money2(r.cgst) + money2(r.sgst) + money2(r.igst), 0));
-const billMoneyBack = bill => money2((bill.returns || []).reduce((a, r) => a + money2(r.refund?.amount) + money2(r.adjust?.amount), 0));
+const billMoneyBack = bill => money2((bill.returns || []).reduce((a, r) => a + dnRefunded(r) + money2(r.adjust?.amount), 0));
 // { state: 'paid' | 'part' | 'notpaid', paid, due, net, excess, overdue, daysLate }  (paid includes advances on the bill's supplies)
 function billPayState(bill) {
   const advance = sumPaid(billSupplies(bill).flatMap(s => s.payments || []));
@@ -457,7 +460,7 @@ function purchasesPageHTML() {
       const late = x.overdue ? `<span class="due-tag is-overdue">Overdue · ${x.daysLate} day${x.daysLate === 1 ? '' : 's'}</span>` : '';
       const link = x.due > 0 ? `<button type="button" class="pay-record-link" data-bill-pay="${esc(b.id)}">+ Pay</button>` : '';
       if (x.net <= 0 && x.paid <= 0) return tag('is-paid', 'All returned');
-      if (x.state === 'paid') return `${tag('is-paid', 'Paid')}${x.excess > 0 ? `<div class="pay-sub text-success">Supplier owes you ${rs(x.excess)}</div>` : ''}`;
+      if (x.state === 'paid') return `${tag('is-paid', 'Paid')}${x.excess > 0 ? `<div class="pay-sub text-success">Supplier owes you ${rs(x.excess)}</div><button type="button" class="pay-record-link" data-bill-pay="${esc(b.id)}" title="The supplier gave the money back">Record refund</button>` : ''}`;
       if (x.state === 'part') return `${tag('is-part', 'Part paid')}${late}<div class="pay-sub">${rs(x.paid)} of ${rs(x.net)}</div>${link}`;
       return `${tag('is-notpaid', 'Not paid')}${late}${link}`;
     };
@@ -992,35 +995,44 @@ function billPayDrawerHTML() {
   const { rec, state: p } = t;
   const isSupply = t.kind === 'supply';
   const today = todayISO();
-  $('#billPayTitle').textContent = p.due > 0 ? (isSupply ? 'Pay in advance' : 'Pay supplier') : 'Payments made';
+  const refunding = !isSupply && p.excess > 0;   // the supplier owes money back for returned goods
+  $('#billPayTitle').textContent = refunding ? 'Record refund' : p.due > 0 ? (isSupply ? 'Pay in advance' : 'Pay supplier') : 'Payments made';
   $('#billPayIntro').textContent = isSupply ? `Supply · challan ${rec.challanNo} · ${rec.supplierName} · not billed yet` : `Bill ${rec.billNo} · ${rec.supplierName}${rec.dueDate ? ` · due ${dt(rec.dueDate)}` : ''}`;
   $('#billPaySummary').innerHTML = `<div class="pay-summary">
       <div><span>${isSupply ? 'Supply value' : 'Bill total'}</span><b>${rs(rec.total)}</b></div>${!isSupply && billReturned(rec) ? `<div><span>Goods returned</span><b class="text-danger">− ${rs(billReturned(rec))}</b></div>` : ''}
       <div><span>${isSupply ? 'Paid in advance' : 'Paid so far'}</span><b class="text-success">${rs(p.paid)}</b></div>
       <div><span>${isSupply ? 'Still to pay' : p.excess > 0 ? 'Supplier owes you' : 'You owe'}</span><b class="${p.due > 0 ? 'text-danger' : 'text-success'}">${p.due > 0 ? rs(p.due) : p.excess > 0 ? rs(p.excess) : 'Fully paid'}</b></div>
     </div>${isSupply ? '<p class="cn-hint">An advance is counted on the supplier\'s final bill when you make it.</p>' : ''}`;
-  $('#billPayFields').innerHTML = p.due > 0 ? `
+  $('#billPayFields').innerHTML = refunding ? `
+      <label class="customer-drawer-field">Amount received back (₹)<input class="form-control" name="amount" inputmode="decimal" autocomplete="off" value="${p.excess.toFixed(2)}"></label>
+      <label class="customer-drawer-field">Date<input class="form-control" name="date" type="date" value="${today}" min="${esc(firstReturnDate(rec))}" max="${today}"></label>
+      <label class="customer-drawer-field">Mode<select class="form-select" name="mode">${PAYMENT_MODES.map(([k, l]) => `<option value="${k}" ${k === defaultPayMode() ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="customer-drawer-field">Reference no.<input class="form-control" name="reference" maxlength="60" autocomplete="off" placeholder="UPI ref. or cheque no. (optional)"></label>
+      <label class="customer-drawer-field profile-drawer-wide">Note<input class="form-control" name="note" maxlength="200" autocomplete="off" placeholder="Optional"></label>`
+    : p.due > 0 ? `
       <label class="customer-drawer-field">Amount paid (₹)<input class="form-control" name="amount" inputmode="decimal" autocomplete="off" value="${p.due.toFixed(2)}"></label>
       <label class="customer-drawer-field">Date<input class="form-control" name="date" type="date" value="${t.date > today ? t.date : today}" min="${esc(t.date)}" max="${today}"></label>
       <label class="customer-drawer-field">Mode<select class="form-select" name="mode">${PAYMENT_MODES.map(([k, l]) => `<option value="${k}" ${k === defaultPayMode() ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="customer-drawer-field">Reference no.<input class="form-control" name="reference" maxlength="60" autocomplete="off" placeholder="UPI ref. or cheque no. (optional)"></label>
       <label class="customer-drawer-field profile-drawer-wide">Note<input class="form-control" name="note" maxlength="200" autocomplete="off" placeholder="Optional"></label>`
     : `<p class="pay-legacy">This ${isSupply ? 'supply' : 'bill'} is <b>fully paid</b>. Delete a payment below if it was recorded by mistake.</p>`;
-  $('#billPaySubmit').hidden = !(p.due > 0);
+  $('#billPaySubmit').hidden = !(p.due > 0 || refunding);
+  $('#billPaySubmit').textContent = refunding ? 'Save refund' : 'Save payment';
   $('#billPayError').hidden = true;
   // a final bill also lists the advances paid on its supplies (they are changed on the supply)
   const own = [...(rec.payments || [])].map(x => ({ ...x, own: true, lockedBy: x.debitNote || '' }));
   const advances = isSupply ? [] : billSupplies(rec).flatMap(s => (s.payments || []).map(x => ({ ...x, own: false, from: s.challanNo })));
   const back = isSupply ? [] : (rec.returns || []).flatMap(r => [
     ...(r.refund?.amount ? [{ id: `${r.id}-r`, date: r.refund.date, amount: -r.refund.amount, mode: r.refund.mode, reference: r.refund.reference, own: false, note: `Refund from the supplier for debit note ${r.no}` }] : []),
-    ...(r.adjust?.amount ? [{ id: `${r.id}-a`, date: r.date, amount: -r.adjust.amount, mode: 'other', reference: r.no, own: false, note: `Adjusted on bill ${purchases.find(b => b.id === r.adjust.billId)?.billNo || ''}` }] : [])]);
+    ...(r.adjust?.amount ? [{ id: `${r.id}-a`, date: r.date, amount: -r.adjust.amount, mode: 'other', reference: r.no, own: false, note: `Adjusted on bill ${purchases.find(b => b.id === r.adjust.billId)?.billNo || ''}` }] : []),
+    ...laterRefunds(r).map(x => ({ ...x, amount: -x.amount, own: true, isRefund: true, note: `Refund from the supplier for debit note ${r.no}${x.note ? ` · ${x.note}` : ''}` }))]);
   const rows = [...own, ...advances, ...back].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   $('#billPayHistory').innerHTML = rows.length ? `<div class="pay-history"><div class="pay-history-title">Payments made</div>
       ${rows.map(x => `<div class="pay-row">
         <div class="pay-row-main"><b class="${x.amount < 0 ? 'text-danger' : ''}">${x.amount < 0 ? `− ${rs(-x.amount)}` : rs(x.amount)}</b><span>${esc(dt(x.date))} · ${esc(payModeLabel(x.mode))}${x.reference ? ` · Ref. ${esc(x.reference)}` : ''}</span>${x.from ? `<span class="pay-row-note">Advance on supply · challan ${esc(x.from)}</span>` : x.note ? `<span class="pay-row-note">${esc(x.note)}</span>` : ''}</div>
         ${!x.own || x.lockedBy ? '' : billPayDeleteId === x.id
           ? `<div class="pay-row-confirm"><span>Delete?</span><button type="button" class="btn btn-sm btn-danger" data-bill-pay-delete-yes="${esc(x.id)}">Yes</button><button type="button" class="btn btn-sm btn-outline-secondary" data-bill-pay-delete-no>No</button></div>`
-          : `<button type="button" class="pay-row-delete" data-bill-pay-delete="${esc(x.id)}" title="Delete this payment" aria-label="Delete this payment">✕</button>`}
+          : `<button type="button" class="pay-row-delete" data-bill-pay-delete="${esc(x.id)}" title="${x.isRefund ? 'Delete this refund' : 'Delete this payment'}" aria-label="${x.isRefund ? 'Delete this refund' : 'Delete this payment'}">✕</button>`}
       </div>`).join('')}</div>` : '';
 }
 function openBillPayDrawer(id) {
@@ -1050,6 +1062,39 @@ function refreshAfterPayment() {
   openEditor(edSec === 'suppliers' ? 'suppliers' : 'purchases');
   if ($('#supplierPurchDrawer')?.classList.contains('is-open')) renderSupplierPurchDrawer();
 }
+// money cannot come back before the goods went back
+const firstReturnDate = bill => (bill.returns || []).map(r => r.date).sort()[0] || bill.billDate;
+// A refund recorded later is kept on the newest debit note that was not settled when it was saved.
+async function saveBillRefund(t) {
+  const form = $('#billPayForm');
+  form.querySelectorAll('.is-invalid').forEach(el => el.classList.remove('is-invalid'));
+  const err = (m, f) => { $('#billPayError').textContent = m; $('#billPayError').hidden = false; if (f) { f.classList.add('is-invalid'); f.focus(); } };
+  const excess = t.state.excess;
+  const amountText = String(form.elements.amount.value || '').replace(/[,\s₹]/g, '');
+  const amount = money2(amountText);
+  if (!/^\d+(\.\d{1,2})?$/.test(amountText) || !(amount > 0)) return err('Enter the amount you got back, for example 500 or 500.50.', form.elements.amount);
+  if (amount > excess + 0.001) return err(`The amount is more than the supplier owes you (${rs(excess)}).`, form.elements.amount);
+  const date = String(form.elements.date.value || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return err('Choose the date the money came back.', form.elements.date);
+  if (date < firstReturnDate(t.rec)) return err(`The date is before the goods went back (${dt(firstReturnDate(t.rec))}).`, form.elements.date);
+  if (date > todayISO()) return err('The date cannot be in the future.', form.elements.date);
+  const returns = [...(t.rec.returns || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no)));
+  const target = [...returns].reverse().find(r => !r.refund && !r.adjust) || returns.at(-1);
+  if (!target) return err('There is no debit note on this bill.');
+  const mode = form.elements.mode.value || 'cash';
+  const refund = { id: newRecordId('Q'), date, amount, mode, reference: String(form.elements.reference.value || '').trim(), note: String(form.elements.note.value || '').trim() };
+  const button = $('#billPaySubmit');
+  button.disabled = true;
+  try {
+    await updatePayRecord('bill', t.rec.id, b => ({ ...b, returns: b.returns.map(r => (r.id === target.id ? { ...r, refunds: [...laterRefunds(r), refund] } : r)) }));
+    rememberPayMode(mode);
+    const after = payTarget().state;
+    closeBillPayDrawer();
+    refreshAfterPayment();
+    showToast(`Refund of ${rs(amount)} from ${t.rec.supplierName} recorded for bill ${t.no}.${after.excess > 0 ? ` They still owe you ${rs(after.excess)}.` : ' Nothing more is owed to you on this bill.'}`, { type: 'success', duration: 7000 });
+  } catch (error) { err(error.message || 'Could not save the refund.'); }
+  finally { button.disabled = false; }
+}
 async function saveBillPayment() {
   const t = payTarget();
   if (!t) return;
@@ -1057,6 +1102,7 @@ async function saveBillPayment() {
   form.querySelectorAll('.is-invalid').forEach(el => el.classList.remove('is-invalid'));
   const err = (m, f) => { $('#billPayError').textContent = m; $('#billPayError').hidden = false; if (f) { f.classList.add('is-invalid'); f.focus(); } };
   const p = t.state;
+  if (t.kind === 'bill' && p.excess > 0) return saveBillRefund(t);
   const amountText = String(form.elements.amount.value || '').replace(/[,\s₹]/g, '');
   const amount = money2(amountText);
   if (!/^\d+(\.\d{1,2})?$/.test(amountText) || !(amount > 0)) return err('Enter the amount paid, for example 5000 or 5000.50.', form.elements.amount);
@@ -1085,12 +1131,24 @@ async function deleteBillPayment(paymentId) {
   const t = payTarget();
   if (!t) return;
   const removed = (t.rec.payments || []).find(x => x.id === paymentId);
+  const refund = removed || t.kind !== 'bill' ? null : (t.rec.returns || []).flatMap(laterRefunds).find(x => x.id === paymentId);
+  // the money given back cannot be more than the money paid
+  if (removed && t.kind === 'bill' && billMoneyBack(t.rec) > 0 && money2(t.state.paid - removed.amount) < -0.001) {
+    billPayDeleteId = '';
+    billPayDrawerHTML();
+    $('#billPayError').textContent = `This payment cannot be deleted: ${rs(billMoneyBack(t.rec))} came back from the supplier on this bill. Delete the refund or its debit note first.`;
+    $('#billPayError').hidden = false;
+    return;
+  }
   try {
-    await updatePayRecord(t.kind, t.rec.id, r => ({ ...r, payments: (r.payments || []).filter(x => x.id !== paymentId) }));
+    await updatePayRecord(t.kind, t.rec.id, r => (refund
+      ? { ...r, returns: r.returns.map(n => (n.refunds ? { ...n, refunds: n.refunds.filter(x => x.id !== paymentId) } : n)) }
+      : { ...r, payments: (r.payments || []).filter(x => x.id !== paymentId) }));
     billPayDeleteId = '';
     billPayDrawerHTML();
     refreshAfterPayment();
     if (removed) showToast(`Payment of ${rs(removed.amount)} deleted.`, { type: 'info' });
+    else if (refund) showToast(`Refund of ${rs(refund.amount)} deleted.`, { type: 'info' });
   } catch (error) { $('#billPayError').textContent = error.message || 'Could not delete the payment.'; $('#billPayError').hidden = false; }
 }
 document.addEventListener('submit', e => {
@@ -1206,7 +1264,7 @@ function renderSupplierPurchDrawer() {
   const billRows = bills.map(b => { const ps = billPayState(b); return `<div class="spd-bill">
       <div><b>${esc(b.billNo)}</b> <span class="text-muted">· ${esc(dt(b.billDate))}${b.fromSupplies?.length ? ` · for ${b.fromSupplies.length} suppl${b.fromSupplies.length === 1 ? 'y' : 'ies'}` : ' · one delivery'}</span></div>
       <div class="spd-bill-right"><b>${rs(b.total)}</b>${billReturned(b) ? `<span class="badge pay-badge-sm is-notpaid">− ${rs(billReturned(b))} returned</span>` : ''}${ps.state === 'paid' ? `<span class="badge pay-badge-sm is-paid">${ps.excess > 0 ? `Supplier owes you ${rs(ps.excess)}` : 'Paid'}</span>` : `<span class="badge pay-badge-sm ${ps.state === 'part' ? 'is-part' : 'is-notpaid'}">${rs(ps.due)} due</span>`}
-        <button type="button" class="btn btn-sm btn-outline-primary" data-spd-open-bill="${esc(b.id)}">Open</button><button type="button" class="btn btn-sm btn-outline-secondary" data-dn-open="${esc(b.id)}" title="Goods sent back to the supplier (debit note)">Return</button>${ps.due > 0 ? `<button type="button" class="btn btn-sm btn-outline-success" data-spd-pay-bill="${esc(b.id)}">+ Pay</button>` : ''}</div>
+        <button type="button" class="btn btn-sm btn-outline-primary" data-spd-open-bill="${esc(b.id)}">Open</button><button type="button" class="btn btn-sm btn-outline-secondary" data-dn-open="${esc(b.id)}" title="Goods sent back to the supplier (debit note)">Return</button>${ps.due > 0 ? `<button type="button" class="btn btn-sm btn-outline-success" data-spd-pay-bill="${esc(b.id)}">+ Pay</button>` : ps.excess > 0 ? `<button type="button" class="btn btn-sm btn-outline-success" data-spd-pay-bill="${esc(b.id)}" title="The supplier gave the money back">Record refund</button>` : ''}</div>
     </div>`; }).join('');
 
   $('#spdTitle').textContent = supplier.name;
@@ -1527,6 +1585,7 @@ function supplierLedgerEntries(supplierId) {
     (b.returns || []).forEach(r => {
       entries.push({ kind: 'return', date: r.date, no: r.no, billed: 0, paid: money2(r.total), sub: `Goods returned against bill ${b.billNo}${r.reason ? ` · ${r.reason}` : ''}` });
       if (r.refund?.amount) entries.push({ kind: 'refund', date: r.refund.date, no: r.no, billed: money2(r.refund.amount), paid: 0, mode: r.refund.mode, reference: r.refund.reference, sub: `For debit note ${r.no}` });
+      laterRefunds(r).forEach(x => entries.push({ kind: 'refund', date: x.date, no: r.no, billed: money2(x.amount), paid: 0, mode: x.mode, reference: x.reference, sub: `For debit note ${r.no}` }));
       if (r.adjust?.amount) entries.push({ kind: 'refund', date: r.date, no: r.no, billed: money2(r.adjust.amount), paid: 0, sub: `Debit note ${r.no}: moved to bill ${purchases.find(x => x.id === r.adjust.billId)?.billNo || ''}`, adjusted: true });
     });
   });
@@ -1625,7 +1684,7 @@ function dnHTML() {
   $('#dnIntro').textContent = `Bill ${bill.billNo} · ${bill.supplierName} · ${dt(bill.billDate)}`;
   const saved = (bill.returns || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const savedHTML = saved.length ? `<div class="pay-history dn-saved"><div class="pay-history-title">Debit notes on this bill</div>${saved.map(r => `<div class="pay-row">
-      <div class="pay-row-main"><b>${esc(r.no)} · − ${rs(r.total)}</b><span>${esc(dt(r.date))} · ${r.lines.map(l => `${esc(l.name)} ${qtyText(+l.qty)} ${esc(l.unit || '')}`).join(', ')}</span><span class="pay-row-note">${esc(r.reason || '')}${r.refund?.amount ? ` · refund ${rs(r.refund.amount)} received` : r.adjust?.amount ? ` · ${rs(r.adjust.amount)} moved to bill ${esc(purchases.find(b => b.id === r.adjust.billId)?.billNo || '')}` : ''}</span></div>
+      <div class="pay-row-main"><b>${esc(r.no)} · − ${rs(r.total)}</b><span>${esc(dt(r.date))} · ${r.lines.map(l => `${esc(l.name)} ${qtyText(+l.qty)} ${esc(l.unit || '')}`).join(', ')}</span><span class="pay-row-note">${esc(r.reason || '')}${dnRefunded(r) ? ` · refund ${rs(dnRefunded(r))} received` : r.adjust?.amount ? ` · ${rs(r.adjust.amount)} moved to bill ${esc(purchases.find(b => b.id === r.adjust.billId)?.billNo || '')}` : ''}</span></div>
       <button type="button" class="btn btn-sm btn-outline-primary" data-dn-pdf="${esc(r.id)}">PDF</button>
       ${dnDeleteId === r.id ? `<div class="pay-row-confirm"><span>Delete?</span><button type="button" class="btn btn-sm btn-danger" data-dn-delete-yes="${esc(r.id)}">Yes</button><button type="button" class="btn btn-sm btn-outline-secondary" data-dn-delete-no>No</button></div>`
         : `<button type="button" class="pay-row-delete" data-dn-delete="${esc(r.id)}" title="Delete this debit note (the goods go back into stock)" aria-label="Delete this debit note">✕</button>`}
@@ -1744,7 +1803,7 @@ async function saveDebitNote() {
     closeDebitNote();
     dnRefresh();
     const after = billPayState(purchases.find(b => b.id === bill.id));
-    const money = dn.refund ? ` ${rs(extra)} refund recorded.` : dn.adjust ? ` ${rs(extra)} taken off bill ${target.billNo}.` : after.excess > 0 ? ` ${bill.supplierName} owes you ${rs(after.excess)}.` : after.due > 0 ? ` You now owe ${rs(after.due)} on this bill.` : '';
+    const money = dn.refund ? ` ${rs(extra)} refund recorded.` : dn.adjust ? ` ${rs(extra)} taken off bill ${target.billNo}.` : after.excess > 0 ? ` ${bill.supplierName} owes you ${rs(after.excess)}. Use “Record refund” on the bill when they pay it.` : after.due > 0 ? ` You now owe ${rs(after.due)} on this bill.` : '';
     showToast(`Debit note ${no} saved: ${rs(dn.total)} of goods returned to ${bill.supplierName}.${money}${moved.length ? ` Stock: ${moved.slice(0, 3).map(({ item, before }) => `${item.name} ${qtyText(before)} → ${qtyText(item.stock)}`).join(', ')}.` : ''}`, { type: 'success', duration: 9000 });
   } catch (error) {
     console.error('Could not save the debit note.', error);
@@ -1755,6 +1814,7 @@ async function deleteDebitNote(id) {
   const bill = dnBill();
   const dn = bill?.returns?.find(r => r.id === id);
   if (!dn) return;
+  if (laterRefunds(dn).length) { dnDeleteId = ''; dnHTML(); return dnError(`Debit note ${dn.no} has a refund recorded on it. Delete the refund first: close this and click the Paid tag of the bill.`); }
   const target = dn.adjust ? purchases.find(b => b.id === dn.adjust.billId) : null;
   const stock = stockAfterPurchase([], dn.lines, false, dn.date);
   try {
@@ -1776,7 +1836,8 @@ function debitNoteDoc(billId, dnId) {
   if (!dn || !supplier) return null;
   const rows = dn.lines.map(l => `<tr><td style="${sdCell}">${esc(l.name)}${l.hsn ? sdSub(`HSN ${esc(l.hsn)}`) : ''}</td><td style="${sdNum}">${qtyText(+l.qty)} ${esc(l.unit || 'Nos')}</td><td style="${sdNum}">${stMoney(l.rate)}</td><td style="${sdNum}">${+l.gst || 0}%</td><td style="${sdNum}">${stMoney(money2((+l.qty || 0) * (+l.rate || 0)))}</td></tr>`).join('');
   const tax = dn.igst ? `<tr><td style="${sdCell}">IGST</td><td style="${sdNum}">${stMoney(dn.igst)}</td></tr>` : `<tr><td style="${sdCell}">CGST</td><td style="${sdNum}">${stMoney(dn.cgst)}</td></tr><tr><td style="${sdCell}">SGST</td><td style="${sdNum}">${stMoney(dn.sgst)}</td></tr>`;
-  const settle = dn.refund ? `Refund of ₹${stMoney(dn.refund.amount)} received on ${dt(dn.refund.date)}.` : dn.adjust ? `₹${stMoney(dn.adjust.amount)} adjusted against your bill ${esc(purchases.find(b => b.id === dn.adjust.billId)?.billNo || '')}.` : '';
+  const refunds = [...(dn.refund ? [dn.refund] : []), ...laterRefunds(dn)];
+  const settle = refunds.length ? refunds.map(x => `Refund of ₹${stMoney(x.amount)} received on ${dt(x.date)}.`).join(' ') : dn.adjust ? `₹${stMoney(dn.adjust.amount)} adjusted against your bill ${esc(purchases.find(b => b.id === dn.adjust.billId)?.billNo || '')}.` : '';
   const body = `
     <table style="width:100%;border-collapse:collapse;margin:0 0 12px"><tr>
       <td style="font-size:12px;color:#334155">Against your bill <b>${esc(bill.billNo)}</b> dated ${esc(dt(bill.billDate))}<br>Reason: <b>${esc(dn.reason || '—')}</b>${dn.note ? `<br>Note: ${esc(dn.note)}` : ''}</td>

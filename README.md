@@ -35,13 +35,18 @@ The layout also fits phones: see "Using it on a phone" below.
     (stock goes up at once, advances can be paid); at month end **Make final bill** turns the ticked challans into
     one bill. A **challan summary** and a **supplier statement** can be sent to the supplier as a PDF.
   - **Returns to a supplier** (debit notes, `DN/26-27/001`): stock goes down, the bill and the GST credit go down,
-    and money already paid comes back as a refund, is taken off another bill, or stays owed to you.
+    and money already paid comes back as a refund, is taken off another bill, or stays owed to you until you
+    **Record refund**.
 - **Expenses**: rent, electricity, salaries, transport and other running costs, by category. An expense with a GST
   bill and the supplier's GSTIN counts as GST credit.
 - **Invoice numbers per data folder**: each folder continues from its own last number (a new business starts at 001).
 - **Reports**: sales by customer, item and month with a revenue chart; **Profit & loss** (sales − cost of the goods
   sold − expenses); **GST to pay** (GST collected − GST credit on purchases and expenses, month by month); GST by
-  rate; profit by item; day book; party-wise totals; **Receivables** (who owes the most and how late). Every report
+  rate; profit by item; day book; party-wise totals; **Receivables** (who owes the most and how late).
+- **GSTR-1 help** (Reports & GST → GST Return): the sales of a month or quarter arranged by return section (B2B, B2C large and
+  small, credit notes, nil-rated, HSN summary, documents issued), with the problems to fix before filing. It downloads
+  **CSV files for the GST Returns Offline Tool** (one per section, with steps) and an **Excel file for the
+  accountant**. It does not file the return: import the files in the GST tool and upload from there. Every report
   downloads as CSV, Excel or PDF.
 - **Trash**: deleted invoices, customers and items stay for 30 days. Undo right after deleting, or **Restore all**
   later. Items return to their original position.
