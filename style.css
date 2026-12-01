@@ -9376,3 +9376,243 @@ button.pay-badge-sm.is-notbilled { cursor: pointer; }
 
 .sidebar-db-menu .db-item-clear { color: #b45309; border-top: 1px dashed #e2e8f0; margin-top: 4px; }
 .sidebar-db-menu .db-item-clear:hover, .sidebar-db-menu .db-item-clear:focus { color: #92400e; background: #fffbeb; }
+
+/* == Phone: the watermark section opens at the bottom of the item buttons, under its own bar == */
+.wm-note { display: none; }
+@media screen and (max-width: 767px) {
+  body:not(.printing) #sheets .sheet .items-footer .inline-add-row { order: 0; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right { order: 1; }
+  body:not(.printing) #sheets .sheet .items-footer .use-credit-panel { order: 2; }
+  body:not(.printing) #sheets .sheet .items-footer > .m-toggle[data-mtoggle="wm"] { order: 3; display: flex; width: 100%; min-height: 46px; margin: 0; padding: 0 14px; justify-content: flex-start; gap: 8px; border-radius: 10px; font-size: 14px; color: #334155; }
+  body:not(.printing) #sheets .sheet .items-footer > .m-toggle[data-mtoggle="wm"] .m-chev { margin-left: auto; color: #1d4ed8; font-size: 15px; }
+  .wm-state { padding: 3px 10px; border-radius: 999px; background: #e2e8f0; color: #475569; font-size: 12px; }
+  .wm-state.is-paid { background: #198754; color: #fff; }
+  .wm-state.is-partpaid { background: #ea580c; color: #fff; }
+  .wm-state.is-notpaid { background: #dc3545; color: #fff; }
+  .wm-state.is-draft { background: #212529; color: #fff; }
+  /* open: bar, buttons and details read as one card */
+  body:not(.printing) #sheets .sheet.mo-wm .items-footer > .m-toggle[data-mtoggle="wm"] { border-radius: 10px 10px 0 0; border-color: #93c5fd; background: #eff6ff; }
+  body:not(.printing) #sheets .sheet.mo-wm .items-footer .wm-picker { order: 4; display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: 100%; margin: -10px 0 0; padding: 12px; border: 1px solid #93c5fd; border-top: 0; border-radius: 0 0 10px 10px; background: #fff; }
+  body:not(.printing) #sheets .sheet .items-footer .wm-picker > .inline-discount-title { display: none; }
+  body:not(.printing) #sheets .sheet .items-footer .wm-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; height: auto; border-radius: 8px; overflow: hidden; }
+  body:not(.printing) #sheets .sheet .items-footer .wm-seg .disc-seg-btn { width: 100%; height: 44px; padding: 0 4px; font-size: 14px; }
+  body:not(.printing) #sheets .sheet .items-footer .wm-picker .pay-mode-pick { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0; }
+  body:not(.printing) #sheets .sheet .items-footer .wm-picker .pay-mode-pick > span { flex: 0 0 auto; font-size: 13px; font-weight: 600; color: #475569; text-transform: capitalize; }
+  body:not(.printing) #sheets .sheet .items-footer .wm-picker .pay-mode-pick select { flex: 1 1 auto; width: 100%; max-width: none; height: 42px; }
+  body:not(.printing) #sheets .sheet .items-footer .wm-note { display: block; font-size: 12.5px; line-height: 1.4; color: #64748b; }
+  /* the Part paid details belong to this section */
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel { order: 5; width: 100%; }
+  body:not(.printing) #sheets .sheet:not(.mo-wm) .items-footer .part-pay-panel { display: none; }
+  body:not(.printing) #sheets .sheet.mo-wm .items-footer .part-pay-panel { margin-top: -4px; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-mode { height: 42px; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-amount { height: 44px; }
+}
+
+/* Phone: Discount and Round off total on one line, with the divider above them. The result (and the ₹ basis switch) go below. */
+@media screen and (max-width: 767px) {
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 6px; padding-top: 10px; border-top: 1px solid #e2e8f0; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right .inline-discount { display: contents; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > * { order: 3; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .inline-discount-title,
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .disc-input-wrap,
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .disc-seg:not(.disc-basis) { order: 0; flex: 0 0 auto; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .disc-input-wrap input[data-disc="value"] { width: 56px !important; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right .inline-roundoff { order: 1; flex: 0 0 auto; margin: 0 0 0 auto; padding: 0; border: 0; align-self: center; justify-content: flex-end; white-space: nowrap; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right .inline-roundoff label { margin: 0; font-size: 13px; }
+}
+@media screen and (max-width: 767px) {
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right { justify-content: flex-start; }
+}
+@media screen and (max-width: 379px) {   /* small phones: a little tighter, still one line */
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right { column-gap: 4px; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .inline-discount-title { font-size: 12px !important; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .disc-input-wrap input[data-disc="value"] { width: 46px !important; padding-left: 4px; padding-right: 6px; }
+  body:not(.printing) #sheets .sheet .items-footer .disc-seg:not(.wm-seg) .disc-seg-btn { min-width: 32px; width: 32px; padding: 0; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right .inline-roundoff label { font-size: 12px; }
+}
+/* with a value typed, the box is wider so the clear button does not cover the number */
+@media screen and (max-width: 767px) {
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .disc-input-wrap:has(.disc-clear) input[data-disc="value"] { width: 80px !important; padding-left: 5px; padding-right: 23px; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .disc-input-wrap .disc-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; padding: 0; }
+}
+@media screen and (max-width: 379px) {
+  body:not(.printing) #sheets .sheet .items-footer .inline-discount > .disc-input-wrap:has(.disc-clear) input[data-disc="value"] { width: 76px !important; padding-right: 21px; }
+  body:not(.printing) #sheets .sheet .items-footer .disc-seg:not(.wm-seg):has(~ *) .disc-seg-btn, body:not(.printing) #sheets .sheet .items-footer .inline-discount > .disc-seg .disc-seg-btn { min-width: 30px; width: 30px; }
+  body:not(.printing) #sheets .sheet .items-footer .inline-footer-right { column-gap: 3px; }
+}
+
+/* == Phone: "Bank, signature & terms" is one bar with tidy cards under it, the same in every template == */
+@media screen and (max-width: 767px) {
+  body:not(.printing) #sheets .sheet .m-toggle[data-mtoggle="bottom"] { display: flex; width: 100%; min-height: 46px; margin: 10px 0 0; padding: 0 14px; justify-content: flex-start; border-radius: 10px; font-size: 14px; color: #334155; }
+  body:not(.printing) #sheets .sheet .m-toggle[data-mtoggle="bottom"] .m-chev { margin-left: auto; color: #1d4ed8; font-size: 15px; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-toggle[data-mtoggle="bottom"] { border-color: #93c5fd; background: #eff6ff; }
+  /* the wrappers of each template only stack the cards */
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom,
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .blk,
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom :is(.lm-bottom, .mn-cols, .cp-cards, .le-cards) { display: flex !important; flex-direction: column; align-items: stretch; gap: 10px; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom { margin-top: 10px; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell { position: relative; width: 100% !important; min-height: 0; margin: 0; padding: 14px !important; box-sizing: border-box; border: 1px solid #dbe3ee !important; border-radius: 12px !important; background: #fff !important; box-shadow: none; color: #0f172a; font-size: 14px; line-height: 1.6; text-align: left; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell::before, body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell::after { content: none; }
+  /* small headings */
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell b { display: block; margin: 0 0 6px; padding: 0; border: 0; background: none; color: #64748b; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell b + br { display: none; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell .fw-light { display: block; font-weight: 400 !important; color: #1e293b; overflow-wrap: anywhere; }
+  /* payment QR: centred and large enough to scan from the phone */
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .upi { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .upi > div + div { padding-top: 14px; border-top: 1px dashed #cbd5e1; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell div:has(> .qr-code) { display: flex; flex-direction: column; align-items: center; width: 100%; text-align: center; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell .qr-code { width: 176px !important; height: 176px !important; margin: 4px auto 0; padding: 8px; box-sizing: border-box; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell .qr-code > * { width: 100% !important; height: 100% !important; max-width: none !important; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell .qr-code:empty { display: none; }
+  /* signature */
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell.signbox { display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell.signbox b { margin: 0; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell.signbox img { width: auto !important; height: auto !important; max-width: 200px !important; max-height: 72px; object-fit: contain; }
+  body:not(.printing) #sheets .sheet.mo-bottom .m-bottom .cell.signbox span { color: #475569; font-size: 13px; }
+}
+
+/* == Generate Invoice, 768px to 1200px (tablets and small laptops, little room): the sheet fits the space, nothing scrolls sideways.
+      The ten item columns do not fit, so each item takes two labelled lines. Screen only; printing is unchanged. == */
+@media screen and (min-width: 768px) and (max-width: 1200px) {
+  body:not(.printing) #sheets { padding-left: 16px; padding-right: 16px; }
+  body:not(.printing) #sheets .sheet { min-width: 0; }
+
+  body:not(.printing) #sheets .sheet table.items, body:not(.printing) #sheets .sheet table.items > tbody { display: block; width: 100%; border: 0 !important; }
+  body:not(.printing) #sheets .sheet table.items > thead { display: none; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row { display: grid; grid-template-columns: 24px minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)) 40px; grid-template-areas: "num item qty rate total del" ". hsn gst value tax ."; align-items: start; gap: 8px 12px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td { display: block; width: auto !important; min-width: 0; padding: 0 !important; border: 0 !important; background: transparent !important; text-align: left !important; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(1) { grid-area: num; align-self: center; margin-top: 14px; font-weight: 700; color: #64748b; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(2) { grid-area: item; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(3) { grid-area: hsn; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(4) { grid-area: rate; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(5) { grid-area: qty; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(6) { display: none; }   /* the printed quantity */
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(7) { grid-area: value; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(8) { grid-area: gst; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(9) { grid-area: tax; text-align: right !important; font-size: 12px; color: #334155; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(10) { grid-area: total; text-align: right !important; font-weight: 700; font-size: 14px; overflow-wrap: anywhere; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(11) { grid-area: del; align-self: center; justify-self: end; margin-top: 14px; }
+  /* the column names, as small labels */
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:is(:nth-child(2), :nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7), :nth-child(8), :nth-child(9), :nth-child(10))::before { display: block; margin-bottom: 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: #64748b; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(2)::before { content: "Item"; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(3)::before { content: "HSN/SAC"; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(4)::before { content: "Rate"; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(5)::before { content: "Qty"; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(7)::before { content: "Value"; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(8)::before { content: "GST %"; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(9)::before { content: "Tax amount"; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(10)::before { content: "Total amount"; }
+  body:not(.printing) #sheets .sheet table.items .inline-item-field, body:not(.printing) #sheets .sheet table.items .inline-gst, body:not(.printing) #sheets .sheet table.items .item-search-input, body:not(.printing) #sheets .sheet table.items .quantity-unit-toggle { width: 100% !important; min-width: 0; }
+  body:not(.printing) #sheets .sheet table.items .inline-money-field { display: flex; align-items: center; gap: 4px; width: 100%; }
+  body:not(.printing) #sheets .sheet table.items .inline-money-field .inline-item-field { flex: 1 1 auto; }
+  body:not(.printing) #sheets .sheet .item-picker-wrap { width: 100%; }
+
+  /* customer and shipping rows, and the buttons under the items, wrap instead of pushing out */
+  body:not(.printing) #sheets .sheet .cust-header, body:not(.printing) #sheets .sheet .ship-head { flex-wrap: wrap; row-gap: 6px; }
+  body:not(.printing) #sheets .sheet .items-footer { flex-wrap: wrap; row-gap: 10px; }
+  body:not(.printing) #sheets .sheet .part-pay-panel .pp-summary { flex-wrap: wrap; }
+  body:not(.printing) #sheets .sheet .part-pay-panel .pp-summary > div { min-width: 104px; }
+  body:not(.printing) #sheets .sheet .words, body:not(.printing) #sheets .sheet .address-text { overflow-wrap: anywhere; }
+}
+@media screen and (min-width: 768px) and (max-width: 1200px) {
+  body:not(.printing) #sheets .sheet .cust-header > .cust-picker-wrap { flex: 1 1 168px; min-width: 160px; }
+  body:not(.printing) #sheets .sheet table.items tr.m-row { grid-template-columns: 20px minmax(0, 1.3fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.05fr) 40px; column-gap: 10px; }
+  body:not(.printing) #sheets .sheet table.items .inline-money-field .inline-item-field { padding-left: 6px; padding-right: 4px; }
+}
+@media screen and (min-width: 992px) and (max-width: 1200px) {
+  .invoice-body-actions .invoice-body-buttons .topbar-btn { height: 40px; padding: 0 16px; font-size: 13.5px; white-space: nowrap; }
+}
+
+/* Tablets (768px to 991px): the settings above the invoice get a full row, labels on top, so every choice can be read; the buttons go below */
+@media screen and (min-width: 768px) and (max-width: 991px) {
+  body:not(.printing) .invoice-body-actions { flex-wrap: wrap; gap: 10px; }
+  body:not(.printing) .invoice-body-actions .invoice-body-settings { display: flex; flex-wrap: nowrap; align-items: flex-end; flex: 1 0 100%; width: 100%; gap: 10px; }
+  body:not(.printing) .invoice-body-actions .invoice-body-settings .topbar-setting:not(.quote-toggle-setting) { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: auto; min-width: 0; margin: 0; }
+  body:not(.printing) .invoice-body-actions .invoice-body-settings .topbar-price-setting { flex: 1.5 1 0; }
+  body:not(.printing) .invoice-body-actions .invoice-body-settings .topbar-copies-setting { flex: 1 1 0; }
+  body:not(.printing) .invoice-body-actions .invoice-body-settings .topbar-paper-setting { flex: 1.1 1 0; }
+  body:not(.printing) .invoice-body-actions .invoice-body-settings .topbar-setting .setting-label { font-size: 10.5px; letter-spacing: .04em; white-space: nowrap; }
+  body:not(.printing) .invoice-body-actions .invoice-body-settings .topbar-setting .setting-select { width: 100%; height: 40px; font-size: 13.5px; }
+  body:not(.printing) .invoice-body-actions .invoice-body-settings .quote-toggle-setting { flex: 0 0 auto; align-self: flex-end; margin: 0; white-space: nowrap; }
+  body:not(.printing) .invoice-body-actions .invoice-body-buttons { flex: 1 0 100%; width: 100%; justify-content: flex-end; margin: 0; }
+  body:not(.printing) .invoice-body-actions .invoice-body-buttons .topbar-btn { height: 40px; padding: 0 16px; font-size: 13.5px; white-space: nowrap; }
+}
+@media screen and (min-width: 768px) and (max-width: 1200px) {
+  html[lang="hi"] body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(2)::before { content: "सामान"; }
+  html[lang="hi"] body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(9)::before { content: "कर राशि"; }
+  html[lang="hi"] body:not(.printing) #sheets .sheet table.items tr.m-row > td:nth-child(10)::before { content: "कुल राशि"; }
+}
+@media screen and (min-width: 768px) and (max-width: 991px) {
+  body:not(.printing) .invoice-body-actions .invoice-body-settings .quote-toggle-setting { margin-bottom: 6px; }
+}
+
+/* Part paid, tablets and small laptops: amount, mode and the three figures stay on one line (the hint goes below) */
+@media screen and (min-width: 768px) and (max-width: 1200px) {
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 12px; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-field { flex: 0 1 116px; min-width: 96px; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-label { font-size: 11px; white-space: nowrap; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-amount { width: 100%; height: 46px; padding: 0 8px; box-sizing: border-box; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-amount input { width: 100%; min-width: 0; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-mode { width: 100%; height: 46px; padding-left: 8px; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-summary { flex: 1 1 0; flex-wrap: nowrap; justify-content: flex-end; gap: 6px; min-width: 0; margin: 0; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-summary > div { flex: 1 1 auto; max-width: 150px; min-width: 0; height: 46px; padding: 4px 7px; box-sizing: border-box; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-summary span { font-size: 11px; line-height: 1.35; white-space: nowrap; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-summary b { font-size: 13.5px; line-height: 1.35; }
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-hint { flex: 1 0 100%; }
+}
+/* with the customer's credit there is a fourth figure: when space is short the figures take their own line */
+@media screen and (min-width: 768px) and (max-width: 1100px) {
+  body:not(.printing) #sheets .sheet .items-footer .part-pay-panel .pp-summary:has(.is-credit) { flex: 1 0 100%; justify-content: flex-start; }
+}
+
+/* ══════════ View All Invoices and Reports, 768px to 1200px (tablets and small laptops) ══════════ */
+@media screen and (min-width: 768px) and (max-width: 1200px) {
+  /* summary cards: no card left alone on a line */
+  #invoiceArchiveKpis { grid-auto-flow: row !important; grid-template-columns: repeat(6, minmax(0, 1fr)) !important; gap: 10px; }
+  #invoiceArchiveKpis > * { grid-column: span 2; }
+  #invoiceArchiveKpis > :nth-child(4):nth-last-child(2), #invoiceArchiveKpis > :nth-child(5):last-child { grid-column: span 3; }
+
+  /* the invoice table fits the page: tighter cells, the three actions one under another */
+  #edBody .customer-directory-table.invoice-archive-table { min-width: 0 !important; width: 100%; table-layout: auto; font-size: 12.5px; }
+  #edBody .invoice-archive-table col { width: auto !important; }
+  #edBody .invoice-archive-table > thead > tr > th { width: auto !important; padding: 8px 5px; font-size: 11px; white-space: normal; }
+  #edBody .invoice-archive-table > tbody > tr > * { width: auto !important; padding: 7px 5px; }
+  #edBody .invoice-archive-table td.invoice-number-cell, #edBody .invoice-archive-table td.invoice-date-cell { overflow-wrap: normal; word-break: normal; white-space: nowrap; }
+  #edBody .invoice-archive-table td.invoice-number-cell .badge, #edBody .invoice-archive-table td.invoice-number-cell .cn-against { display: block; width: max-content; max-width: 130px; margin-top: 3px; white-space: normal; }
+  #edBody .invoice-archive-table td.directory-row-actions { width: 70px !important; }
+  #edBody .invoice-archive-table .invoice-archive-actions { flex-direction: column; align-items: stretch; gap: 4px; }
+  #edBody .invoice-archive-table .directory-row-actions .btn { width: 62px; padding: 3px 0; font-size: 12px; }
+  #edBody .invoice-archive-table .pay-sub { white-space: normal; }
+  #edBody .invoice-archive-table .pay-record-link { white-space: nowrap; }
+
+  /* search and status filter get their own row under the heading */
+  #edBody .invoice-archive-heading { flex-direction: column; align-items: stretch; gap: 10px; }
+  #edBody .invoice-archive-heading .customer-directory-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; width: 100%; }
+  #edBody .invoice-archive-heading .directory-search-control { flex: 1 1 240px; width: auto; max-width: none; }
+  #edBody .invoice-archive-heading .directory-search-control input { width: 100%; }
+
+  /* tab names stay on one line */
+  #edBody .archive-tab { white-space: nowrap; padding-left: 12px; padding-right: 12px; }
+  /* Reports: eight reports in two even rows */
+  #edBody .rp-types { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  #edBody .rp-types .archive-tab { justify-content: center; margin: 0; }
+
+  /* Receivables: the two boxes one under the other, so customer names are complete */
+  #edBody .rp-two.rp-receivables { grid-template-columns: minmax(0, 1fr); }
+  #edBody .rp-top-name { white-space: normal; overflow: visible; }
+
+  #edBody .report-table { font-size: 12.5px; }
+  #edBody .report-table > :not(caption) > * > * { padding: 6px 6px; overflow-wrap: normal; word-break: normal; }
+}
+@media screen and (min-width: 768px) and (max-width: 1199.98px) {
+  #reportKpis { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px; }
+}
+
+@media screen and (min-width: 768px) and (max-width: 1200px) {
+  /* headings break between words only, and amounts stay in one piece */
+  #edBody .invoice-archive-table > thead > tr > th, #edBody .invoice-archive-table > thead > tr > th * { overflow-wrap: normal !important; word-break: normal !important; hyphens: manual; }
+  #edBody .invoice-archive-table > thead > tr > th { padding: 8px 3px 8px 5px; font-size: 10px; letter-spacing: 0; }
+  #edBody .invoice-archive-table .table-sort, #edBody .invoice-archive-table > thead > tr > th button { gap: 2px; padding: 0; font-size: inherit; letter-spacing: 0; }
+  #edBody .invoice-archive-table > tbody > tr > td:nth-child(4), #edBody .invoice-archive-table td.invoice-balance-cell { white-space: nowrap; overflow-wrap: normal; }
+  #edBody .report-table .report-party-link { font-size: inherit; text-align: left; }
+}

@@ -3920,7 +3920,8 @@ function save() {
       const statementIndex = ds.statementLinks && ci === 0 ? importedCustomers.findIndex(c => String(c.name || '').trim().toLowerCase() === String(v).trim().toLowerCase()) : -1;
       if (statementIndex >= 0) return `<td><button type="button" class="btn btn-link p-0 report-party-link" data-customer-statement="${statementIndex}" title="See the statement">${esc(String(v))}</button></td>`;
       const text = ds.partyLinks && ci === 0 ? `<button type="button" class="btn btn-link p-0 report-party-link" data-report-party="${esc(String(v))}">${esc(String(v))}</button>` : (kind === 'money' && ci === row.length - 1 && ds.cols[ci].h === 'Total' ? `<strong>${reportCell(v, kind)}</strong>` : reportCell(v, kind));
-      return `<td class="${kind === 'text' ? '' : 'text-end'}">${text}</td>`;
+      const keep = kind === 'text' && /^(\d{1,2} \w{3,4} \d{4}|[A-Za-z]+\/\d{2}-\d{2}\/\d+)$/.test(String(v ?? ''));   // a date or document number is not broken across lines
+      return `<td class="${kind === 'text' ? (keep ? 'text-nowrap' : '') : 'text-end'}">${text}</td>`;
     }).join('')}</tr>`).join('')
       : `<tr><td colspan="${ds.cols.length + 1}" class="customer-directory-empty">${esc(ds.empty || 'No saved invoices in this period yet.')}</td></tr>`;
     const foot = ds.foot ? `<tfoot><tr><th></th>${ds.foot.map((v, ci) => `<th class="${ds.cols[ci].kind === 'text' ? '' : 'text-end'}">${v === '' ? '' : ds.cols[ci].kind === 'text' ? esc(String(v)) : reportCell(v, ds.cols[ci].kind)}</th>`).join('')}</tr></tfoot>` : '';
@@ -5972,7 +5973,23 @@ document.addEventListener('click', e => {
     mobileOpen.add(key);
   }
   render();
+  if (key === 'wm' && mobileOpen.has('wm')) showWatermarkSection();
+  if (key === 'bottom' && mobileOpen.has('bottom') && matchMedia('(max-width: 767px)').matches) {   // opened: show it from the top, under the header
+    requestAnimationFrame(() => { const bar = document.querySelector('#sheets [data-mtoggle="bottom"]'); if (bar) window.scrollTo({ top: bar.getBoundingClientRect().top + window.scrollY - 90, behavior: 'smooth' }); });
+  }
 });
+function showWatermarkSection() {
+  if (!matchMedia('(max-width: 767px)').matches) return;
+  requestAnimationFrame(() => {
+    const last = document.querySelector('#sheets .items-footer .part-pay-panel') || document.querySelector('#sheets .items-footer .wm-picker');
+    const first = document.querySelector('#sheets .items-footer [data-mtoggle="wm"]');
+    if (!last || !first) return;
+    const bar = $('#mTotalBar')?.offsetHeight || 0, header = 84;
+    const bottom = last.getBoundingClientRect().bottom, top = first.getBoundingClientRect().top;
+    const hidden = bottom - (window.innerHeight - bar - 10);
+    if (hidden > 0) window.scrollBy({ top: Math.min(hidden, top - header), behavior: 'smooth' });
+  });
+}
 
 function sheetHTML(label) {
   label = L(label);
@@ -6374,7 +6391,7 @@ ${S.items[i].custom ? `      <div class="item-picker-wrap no-print is-custom">
             <path fill-rule="evenodd"
               d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
               clip-rule="evenodd" />
-          </svg></button><div class="wm-picker" role="group" aria-label="Invoice watermark" title="Stamp across the invoice. Click the selected one again to remove it."><span class="inline-discount-title">Watermark</span><span class="disc-seg wm-seg">${Object.entries(INVOICE_WATERMARKS).filter(([key]) => key !== 'draft').map(([key, w]) => `<button type="button" class="disc-seg-btn ${S.watermark === key ? 'is-active' : ''}" data-wm="${key}" aria-pressed="${S.watermark === key}">${w.label}</button>`).join('')}</span>${payModePickerHTML()}</div><div class="inline-footer-right"><div class="inline-discount" role="group" aria-label="Invoice discount"><span class="inline-discount-title">Discount</span><span class="disc-input-wrap"><input type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(S.discount?.value ?? '')}" data-disc="value" aria-label="Invoice discount">${String(S.discount?.value ?? '') !== '' ? '<button type="button" class="disc-clear" data-disc-clear title="Clear discount" aria-label="Clear discount">✕</button>' : ''}</span><span class="disc-seg" role="group" aria-label="Discount type"><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? '' : 'is-active'}" data-disc-type="percent" aria-pressed="${S.discount?.type === 'amount' ? 'false' : 'true'}" aria-label="Discount in percent">%</button><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? 'is-active' : ''}" data-disc-type="amount" aria-pressed="${S.discount?.type === 'amount' ? 'true' : 'false'}" aria-label="Discount in rupees">₹</button></span>${C.discount ? `<span class="disc-result ${C.discountCapped ? 'is-capped' : ''}">= ${S.discount?.type !== 'amount' ? `−${rs(C.discount)}` : S.discount?.basis === 'final' ? `−${rs(C.discount)} before GST` : `${+C.discountPercent.toFixed(2)}%`}</span>` : ''}${mToggle('wm', 'Watermark')}</div><div class="inline-roundoff"><input type="checkbox" id="inlineRo" class="setting-checkbox me-1" ${S.round ? 'checked' : ''}><label for="inlineRo" title="New invoices start with whatever you last chose here">Round off total</label></div></div>${creditPanelHTML()}${partPayPanelHTML()}</div>
+          </svg></button>${mToggle('wm', `<span>Watermark</span> <b class="wm-state is-${S.watermark || 'none'}">${INVOICE_WATERMARKS[S.watermark]?.label || 'None'}</b>`)}<div class="wm-picker" role="group" aria-label="Invoice watermark" title="Stamp across the invoice. Click the selected one again to remove it."><span class="inline-discount-title">Watermark</span><span class="disc-seg wm-seg">${Object.entries(INVOICE_WATERMARKS).filter(([key]) => key !== 'draft').map(([key, w]) => `<button type="button" class="disc-seg-btn ${S.watermark === key ? 'is-active' : ''}" data-wm="${key}" aria-pressed="${S.watermark === key}">${w.label}</button>`).join('')}</span>${payModePickerHTML()}${isQuotation() ? '' : `<div class="wm-note">${S.watermark === 'paid' ? 'The full amount is saved as received.' : S.watermark === 'notpaid' ? 'Nothing is received now. Record the payment later from View All Invoices.' : S.watermark === 'partpaid' ? 'Enter what the customer paid now.' : 'No stamp. Choose one, or leave it empty.'}</div>`}</div><div class="inline-footer-right"><div class="inline-discount" role="group" aria-label="Invoice discount"><span class="inline-discount-title">Discount</span><span class="disc-input-wrap"><input type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(S.discount?.value ?? '')}" data-disc="value" aria-label="Invoice discount">${String(S.discount?.value ?? '') !== '' ? '<button type="button" class="disc-clear" data-disc-clear title="Clear discount" aria-label="Clear discount">✕</button>' : ''}</span><span class="disc-seg" role="group" aria-label="Discount type"><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? '' : 'is-active'}" data-disc-type="percent" aria-pressed="${S.discount?.type === 'amount' ? 'false' : 'true'}" aria-label="Discount in percent">%</button><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? 'is-active' : ''}" data-disc-type="amount" aria-pressed="${S.discount?.type === 'amount' ? 'true' : 'false'}" aria-label="Discount in rupees">₹</button></span>${C.discount ? `<span class="disc-result ${C.discountCapped ? 'is-capped' : ''}">= ${S.discount?.type !== 'amount' ? `−${rs(C.discount)}` : S.discount?.basis === 'final' ? `−${rs(C.discount)} before GST` : `${+C.discountPercent.toFixed(2)}%`}</span>` : ''}</div><div class="inline-roundoff"><input type="checkbox" id="inlineRo" class="setting-checkbox me-1" ${S.round ? 'checked' : ''}><label for="inlineRo" title="New invoices start with whatever you last chose here">Round off total</label></div></div>${creditPanelHTML()}${partPayPanelHTML()}</div>
   </div>
 
   <div class="blk tot no-print">${mToggle('tax', 'Tax breakdown')}<div class="m-tax-rows">${discountRows}${row(L('Taxable Amount'), hasItems ? rs(C.taxable) : '')}${taxRows}${roundRow}</div><div class="m-tot-label">${L('Total')}</div><div class="big">${hasItems ? rs(C.total) : ''}</div>${settleRows.length ? `<div class="m-tax-rows tot-paid-rows">${settleRows.map(([l, v, main]) => row(main ? `<b>${l}</b>` : l, main ? `<b>${v}</b>` : v)).join('')}</div><div class="m-paid-line">${settleRows.map(([l, v, main]) => main ? `<b>${l} ${v}</b>` : `${l} ${v}`).join(' · ')}</div>` : ''}${hasItems ? `<div class="m-words no-print">${L('Total amount (in words):')} <b>${totalWords(C.total)}</b></div>` : ''}</div>
@@ -10111,6 +10128,7 @@ document.addEventListener('click', e => {
   S.watermark = S.watermark === button.dataset.wm ? '' : button.dataset.wm;   // clicking the selected one again removes the stamp
   save();
   render();
+  showWatermarkSection();
 });
 
 document.addEventListener('change', e => {

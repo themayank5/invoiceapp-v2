@@ -865,6 +865,10 @@ HI_PATTERNS.push(
     'For example: Goods once sold will not be taken back.': 'जैसे: बेचा गया माल वापस नहीं लिया जाएगा।',
     'Account number': 'खाता संख्या', 'UPI ID': 'UPI ID',
     /* the welcome window: the downloadable sample folder */
+    'The full amount is saved as received.': 'पूरी राशि प्राप्त मानकर सहेजी जाएगी।',
+    'Nothing is received now. Record the payment later from View All Invoices.': 'अभी कुछ प्राप्त नहीं हुआ। भुगतान बाद में सभी चालान से दर्ज करें।',
+    'Enter what the customer paid now.': 'ग्राहक ने अभी जो भुगतान किया, वह लिखें।',
+    'No stamp. Choose one, or leave it empty.': 'कोई मुहर नहीं। एक चुनें, या खाली रहने दें।',
     'Clear browser data (testing)': 'ब्राउज़र का डेटा साफ़ करें (टेस्टिंग)',
     'Clear browser data?': 'ब्राउज़र का डेटा साफ़ करें?',
     'Clear and reload': 'साफ़ करके फिर खोलें',
