@@ -113,7 +113,7 @@ All data stays on your own computer, in CSV files in a folder you choose.
 - Rent, electricity, salaries, transport, phone and more, by category (or your own)
 - Amount, date, paid to, how it was paid, note
 - GST bill: the GST inside the amount is worked out; with the supplier's GSTIN it counts as GST credit
-- Cards for this month, this year, GST credit and the biggest category; category filter strip
+- Cards for this month, this year, GST credit and the biggest category; spending-by-category cards to filter by
 
 
 12. REPORTS

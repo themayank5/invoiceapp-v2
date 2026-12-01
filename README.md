@@ -56,7 +56,8 @@ The layout also fits phones: see "Using it on a phone" below.
 
 ## Set up your data folder (first time only)
 
-On the first visit a **welcome window** opens with two choices.
+On the first visit a **welcome window** opens with two choices. You can close it (✕ or Esc) to look around first; the
+**Welcome** bar on the Generate Invoice page opens it again. Nothing can be saved until a data folder is connected.
 
 **Set up my business** (recommended)
 
@@ -172,9 +173,10 @@ portal open in the browser, also from the installed app, and need internet.
 
 ### Expenses
 
-On **Expenses** (under Purchases & Expenses), **+ Add expense** records the date, category, amount paid, who was paid
+On **Expenses** (in the **Purchases & Expenses** menu, with Purchase Bills and Suppliers), **+ Add expense** records the date, category, amount paid, who was paid
 and how. Tick **I have a GST bill** for a bill with GST: the app works out the GST inside the amount, and with the
-supplier's GSTIN it counts as GST credit. The category strip shows where the money went; click one to see only it.
+supplier's GSTIN it counts as GST credit. The **Spending by category** cards show where the money went; click one to see only its expenses, or **All** for
+everything.
 
 ### Invoice numbers
 

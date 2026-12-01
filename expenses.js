@@ -16,6 +16,7 @@ let expenseSearch = '';
 let expenseEditId = '';
 let expenseTrigger = null;
 let expenseDraft = null;
+let expenseCatsOpen = false;   // more categories than fit on one line: all of them are shown
 
 /* ---------- the file ---------- */
 function expensesCsv(list) {
@@ -113,10 +114,25 @@ function expensesPageHTML() {
       <td class="directory-row-actions"><button type="button" class="btn btn-sm btn-outline-primary" data-expense-edit="${esc(x.id)}">Edit</button><button type="button" class="btn btn-sm btn-outline-danger" data-expense-delete="${esc(x.id)}">Delete</button></td>
     </tr>`).join('')
     : `<tr><td colspan="8" class="customer-directory-empty">${q || expenseCategory ? 'No expenses match.' : expenses.length ? 'No expenses in this period.' : 'No expenses yet. Add rent, electricity, salaries and other running costs with + Add expense.'}</td></tr>`;
-  const chips = cats.length ? `<div class="expense-chips" role="group" aria-label="Spending by category">
-      <button type="button" class="expense-chip ${expenseCategory ? '' : 'is-active'}" data-expense-cat="">All<b>${rs(periodTotal)}</b></button>
-      ${cats.map(([c, v]) => `<button type="button" class="expense-chip ${expenseCategory === c ? 'is-active' : ''}" data-expense-cat="${esc(c)}">${esc(c)}<b>${rs(v)}</b><span class="expense-chip-bar" style="width:${(v / (cats[0][1] || 1) * 100).toFixed(0)}%"></span></button>`).join('')}
-    </div>` : '';
+  const share = v => { const pct = periodTotal ? v / periodTotal * 100 : 0; return pct && pct < 1 ? '<1%' : `${Math.round(pct)}%`; };
+  const tile = (value, name, pct, amount, width) => `<button type="button" class="expense-tile ${expenseCategory === value ? 'is-active' : ''}" data-expense-cat="${esc(value)}" aria-pressed="${expenseCategory === value}" title="${esc(name)}: ${esc(rs(amount))}">
+          <span class="expense-tile-name">${esc(name)}</span>
+          <span class="expense-tile-amount">${rs(amount)}</span>
+          <span class="expense-tile-foot"><span class="expense-tile-track"><span style="width:${width.toFixed(1)}%"></span></span><span class="expense-tile-share">${pct}</span></span>
+        </button>`;
+  // One line, no scrolling: "All", then each category, biggest first. With too many for the line, the smallest go behind "+ N more".
+  const FIT = 8;   // cards on one line, "All" included
+  const tooMany = cats.length + 1 > FIT;
+  const open = tooMany && (expenseCatsOpen || cats.findIndex(([c]) => c === expenseCategory) >= FIT - 2);
+  const shown = tooMany && !open ? cats.slice(0, FIT - 2) : cats;
+  const rest = cats.slice(shown.length);
+  const moreCard = !tooMany ? '' : `<button type="button" class="expense-tile expense-tile-more" data-expense-more="${open ? 'less' : 'more'}" aria-expanded="${open}">
+          ${open ? '<span class="expense-tile-amount">Show less</span>' : `<span class="expense-tile-name">+ ${rest.length} more</span><span class="expense-tile-amount">${rs(sum(rest.map(([, v]) => ({ total: v }))))}</span><span class="expense-tile-foot">Show all ▾</span>`}
+        </button>`;
+  const categories = cats.length || expenseCategory ? `<section class="expense-cats" aria-label="Spending by category">
+      <div class="expense-cats-head"><strong>Spending by category</strong><span>Click a category to see only its expenses.</span></div>
+      <div class="expense-cats-row" style="--cols:${Math.max(5, Math.min(cats.length + 1, FIT))}">${tile('', 'All', cats.length ? '100%' : '0%', periodTotal, cats.length ? 100 : 0)}${shown.map(([c, v]) => tile(c, c, share(v), v, periodTotal ? v / periodTotal * 100 : 0)).join('')}${moreCard}</div>
+    </section>` : '';
   return `
     <div class="kpi-grid">
       ${card('kpi-blue', 'This Month', rs(sum(month)), `${month.length} expense${month.length === 1 ? '' : 's'}${lastMonth.length ? ` · ${diff > 0 ? `${rs(diff)} more than last month` : diff < 0 ? `${rs(-diff)} less than last month` : 'the same as last month'}` : ''}`)}
@@ -133,7 +149,7 @@ function expensesPageHTML() {
         <div class="purchase-add-group"><button type="button" class="btn btn-primary directory-add-btn" data-expense-new>+ Add expense</button></div>
       </div>
     </div>
-    ${chips}
+    ${categories}
     <div class="customer-directory-table-wrap"><table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table expense-table">
       <thead class="table-light"><tr><th scope="col">#</th>${sortHeader('expenses', 'date', 'Date')}${sortHeader('expenses', 'category', 'Category')}${sortHeader('expenses', 'paidTo', 'Paid To')}${sortHeader('expenses', 'gst', 'GST', 'text-end')}${sortHeader('expenses', 'total', 'Amount Paid', 'text-end')}${sortHeader('expenses', 'mode', 'Paid By')}<th scope="col">Action</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -248,6 +264,12 @@ document.addEventListener('click', e => {
   const ed = t.closest?.('[data-expense-edit]'); if (ed) { openExpenseDrawer(ed.dataset.expenseEdit); return; }
   const dl = t.closest?.('[data-expense-delete]'); if (dl) { deleteExpense(dl.dataset.expenseDelete); return; }
   const cat = t.closest?.('[data-expense-cat]'); if (cat) { expenseCategory = expenseCategory === cat.dataset.expenseCat ? '' : cat.dataset.expenseCat; purchaseTableState('expenses').page = 1; openEditor('expenses'); return; }
+  const more = t.closest?.('[data-expense-more]');
+  if (more) {
+    expenseCatsOpen = more.dataset.expenseMore === 'more';
+    if (!expenseCatsOpen) expenseCategory = '';   // a hidden category cannot stay chosen
+    openEditor('expenses'); return;
+  }
   if (t.closest?.('[data-expense-close]')) closeExpenseDrawer();
 });
 let expenseSearchTimer = null;

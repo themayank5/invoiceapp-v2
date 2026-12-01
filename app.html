@@ -66,25 +66,38 @@
         </svg>
         Item Details
       </button>
-      <div class="sidebar-group-label">Purchases &amp; Expenses</div>
-      <button class="nav-item" data-edit="purchases" id="nav-purchases">
-        <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-          <path d="M3 3a1 1 0 000 2h1.2l1.7 8.1A2 2 0 007.9 15H15a1 1 0 100-2H7.9l-.2-1H15a1 1 0 00.97-.76l1.5-6A1 1 0 0016.5 4H6.2l-.25-1.2A1 1 0 005 2H3zm5 14.5a1.5 1.5 0 103 0 1.5 1.5 0 00-3 0zm6 0a1.5 1.5 0 103 0 1.5 1.5 0 00-3 0z" />
-        </svg>
-        Purchase Bills
-      </button>
-      <button class="nav-item" data-edit="suppliers" id="nav-suppliers">
-        <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-          <path d="M2 6.5 10 2l8 4.5V8H2V6.5zM3 9h2v6H3V9zm4 0h2v6H7V9zm4 0h2v6h-2V9zm4 0h2v6h-2V9zM2 16h16v2H2v-2z" />
-        </svg>
-        Suppliers
-      </button>
-      <button class="nav-item" data-edit="expenses" id="nav-expenses">
-        <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-          <path d="M4 2h12a1 1 0 011 1v15l-2.5-1.5L12 18l-2-1.5L8 18l-2.5-1.5L3 18V3a1 1 0 011-1zm2 4v2h8V6H6zm0 4v2h5v-2H6z" />
-        </svg>
-        Expenses
-      </button>
+      <div class="sidebar-group-label">Buying &amp; Spending</div>
+      <div>
+        <button class="nav-item d-flex" type="button" id="nav-purchases-menu" data-bs-toggle="collapse" data-bs-target="#purchasesSubmenu" aria-expanded="false" aria-controls="purchasesSubmenu">
+          <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path d="M3 3a1 1 0 000 2h1.2l1.7 8.1A2 2 0 007.9 15H15a1 1 0 100-2H7.9l-.2-1H15a1 1 0 00.97-.76l1.5-6A1 1 0 0016.5 4H6.2l-.25-1.2A1 1 0 005 2H3zm5 14.5a1.5 1.5 0 103 0 1.5 1.5 0 00-3 0zm6 0a1.5 1.5 0 103 0 1.5 1.5 0 00-3 0z" />
+          </svg>
+          <span class="text-nowrap">Purchases &amp; Expenses</span>
+          <svg class="ms-auto" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" />
+          </svg>
+        </button>
+        <div class="collapse ms-3 border-start border-secondary ps-2" id="purchasesSubmenu">
+          <button class="nav-item" data-edit="purchases" id="nav-purchases">
+            <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path d="M3 3a1 1 0 000 2h1.2l1.7 8.1A2 2 0 007.9 15H15a1 1 0 100-2H7.9l-.2-1H15a1 1 0 00.97-.76l1.5-6A1 1 0 0016.5 4H6.2l-.25-1.2A1 1 0 005 2H3zm5 14.5a1.5 1.5 0 103 0 1.5 1.5 0 00-3 0zm6 0a1.5 1.5 0 103 0 1.5 1.5 0 00-3 0z" />
+            </svg>
+            Purchase Bills
+          </button>
+          <button class="nav-item" data-edit="suppliers" id="nav-suppliers">
+            <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path d="M2 6.5 10 2l8 4.5V8H2V6.5zM3 9h2v6H3V9zm4 0h2v6H7V9zm4 0h2v6h-2V9zm4 0h2v6h-2V9zM2 16h16v2H2v-2z" />
+            </svg>
+            Suppliers
+          </button>
+          <button class="nav-item" data-edit="expenses" id="nav-expenses">
+            <svg class="nav-icon-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path d="M4 2h12a1 1 0 011 1v15l-2.5-1.5L12 18l-2-1.5L8 18l-2.5-1.5L3 18V3a1 1 0 011-1zm2 4v2h8V6H6zm0 4v2h5v-2H6z" />
+            </svg>
+            Expenses
+          </button>
+        </div>
+      </div>
     </nav>
 
     <div class="sidebar-section-label">Settings</div>
@@ -188,6 +201,14 @@
               </svg>
               <span id="dbDisconnectLabel">Database</span>
               <span class="db-item-badge db-badge-off" id="dbDisconnectBadge" hidden>Not connected</span>
+            </button>
+          </li>
+          <li data-test-tool hidden>
+            <button class="dropdown-item db-item-clear" id="btnClearBrowserData" type="button" title="Testing only: forget everything this browser keeps for the app">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path d="M10 3a7 7 0 106.3 4h-2.4A5 5 0 1110 5v3l5-4-5-4v3z" />
+              </svg>
+              <span>Clear browser data (testing)</span>
             </button>
           </li>
         </ul>
@@ -733,7 +754,7 @@
     </div>
   </div>
 
-  <div class="modal fade no-print" id="onboardModal" tabindex="-1" aria-labelledby="onboardTitle" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+  <div class="modal fade no-print" id="onboardModal" tabindex="-1" aria-labelledby="onboardTitle" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable onboard-dialog">
       <div class="modal-content">
         <div class="modal-header">

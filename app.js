@@ -6981,10 +6981,8 @@ function highlightEditorSection(sec) {
     ? $('#nav-invoice-archive')
     : document.querySelector(`.nav-item[data-edit="${navSec}"]`);
   if (navBtn) navBtn.classList.add('active');
-  const setupSubmenu = $('#businessSetupSubmenu');
-  const activeSetupSection = Boolean(navBtn?.closest('#businessSetupSubmenu'));
-  const setupCollapse = bootstrap.Collapse.getOrCreateInstance(setupSubmenu, { toggle: false });
-  if (activeSetupSection) setupCollapse.show();
+  const submenu = navBtn?.closest('.sidebar-nav .collapse');   // Purchases & Expenses, Business & Invoice Setup: open the one holding this page
+  if (submenu) bootstrap.Collapse.getOrCreateInstance(submenu, { toggle: false }).show();
 }
 
 // Load a saved quotation into the Generate Invoice page, either to change it or to turn it into a tax invoice.
@@ -7179,7 +7177,7 @@ function showGeneratePage() {
   refreshCsvConnectionStatus();
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   $('#nav-generate').classList.add('active');
-  bootstrap.Collapse.getOrCreateInstance($('#businessSetupSubmenu'), { toggle: false }).hide();
+  document.querySelectorAll('.sidebar-nav .collapse').forEach(menu => bootstrap.Collapse.getOrCreateInstance(menu, { toggle: false }).hide());
 }
 
 // HSN/SAC: the official GST search page (opens in a new tab; from the installed app it opens in the browser).
@@ -7558,7 +7556,6 @@ function renderOnboarding(error = '') {
   const err = `<div class="onboard-error" id="onboardError" role="alert">${esc(error)}</div>`;
   const connected = backupDatabaseConnected();
   const canPick = typeof window.showDirectoryPicker === 'function';
-  $('#onboardModal .btn-close').hidden = !connected;   // before there is a data folder the window cannot be closed: the app needs one
   if (onboardStep === 'sample') {
     title.textContent = 'Try InvoiceGen with sample data';
     sub.textContent = 'A ready-made folder with a sample business, customers, items, invoices and reports. Your own data is not touched.';
@@ -7828,6 +7825,8 @@ document.addEventListener('change', e => {
       .catch(error => { t.value = ''; renderOnboarding(error.message || 'Could not use that image.'); });
   }
 });
+
+$('#onboardModal').addEventListener('hide.bs.modal', () => { if (!backupDatabaseConnected()) welcomeDismissed = true; });
 
 $('#onboardModal').addEventListener('hidden.bs.modal', async () => {
   // Closing half-way keeps what was typed. If the business details are complete, save them to the database too.
@@ -9574,6 +9573,30 @@ window.onafterprint = () => {
   }
 };
 
+/* ----- Testing tool: start again as a first-time visitor -----
+   Removes only what this browser keeps for this app (its own localStorage / sessionStorage keys and the remembered data
+   folder). The data folder and its files are not touched. Hidden when SHOW_TEST_TOOLS is false. */
+if (SHOW_TEST_TOOLS) document.querySelectorAll('[data-test-tool]').forEach(el => { el.hidden = false; });
+async function clearBrowserData() {
+  [localStorage, sessionStorage].forEach(store => {
+    try { Object.keys(store).filter(k => /^(gst_invoice|invoicegen)/.test(k)).forEach(k => store.removeItem(k)); } catch (error) { console.warn('Could not clear the browser storage.', error); }
+  });
+  await new Promise(resolve => {
+    const request = indexedDB.deleteDatabase('invoice-generator-csv-access');   // the remembered data folder
+    request.onsuccess = request.onerror = request.onblocked = () => resolve();
+    setTimeout(resolve, 3000);
+  });
+  location.reload();
+}
+document.addEventListener('click', e => {
+  if (!e.target.closest('#btnClearBrowserData') || !SHOW_TEST_TOOLS) return;
+  confirmDestructiveAction({
+    title: 'Clear browser data?',
+    message: 'For testing. The app forgets what this browser keeps for it: the connected data folder, the invoice in progress, templates, numbering settings, language and Trash. It then reloads as on a first visit. Your data folder and its files are not changed.',
+    confirmLabel: 'Clear and reload', action: clearBrowserData
+  });
+});
+
 document.addEventListener('click', e => {
   if (e.target.closest('[data-num-reset]') && SHOW_TEST_TOOLS) {
     if (!confirm('Start invoice numbers again from 001? Saved invoices stay in the database; only the numbering starts over.')) return;
@@ -9839,6 +9862,7 @@ function withTimeout(promise, ms, fallback) {
 }
 
 let databaseGateReady = false;
+let welcomeDismissed = false;   // the welcome window was closed without a data folder: it stays closed (the Welcome bar reopens it)
 let firstVisit = false;   // no data folder remembered in this browser yet (set at start-up)   // set once the automatic reconnect at start-up has finished, so the window does not flash for nothing
 
 function updateDatabaseGate() {
@@ -9858,7 +9882,7 @@ function updateDatabaseGate() {
   const welcomeOpen = welcome && (welcome.classList.contains('show') || welcome.classList.contains('showing'));
   if (!connected && firstVisit) {          // first visit: the welcome window leads to the data folder
     if (shown) modal.hide();
-    if (!welcomeOpen) openOnboarding('start');
+    if (!welcomeOpen && !welcomeDismissed) openOnboarding('start');
     return;
   }
   if (!connected && !shown && !welcomeOpen) modal.show();

@@ -23,7 +23,7 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
 ## 2. Navigation, layout and look
 
-- **Left menu** (dark sidebar) with sections: Workspace, Customer & Item Management, Purchases & Expenses, Settings.
+- **Left menu** (dark sidebar) with sections: Workspace, Customer & Item Management, Buying & Spending, Settings. **Purchases & Expenses** (under Buying & Spending) is a menu that opens to Purchase Bills, Suppliers and Expenses (like Business & Invoice Setup); it opens by itself when one of its pages is shown.
 - Pages: **Generate Invoice**, **View All Invoices**, **Reports**, **Customer Details**, **Item Details**, **Purchase Bills**, **Suppliers**, **Expenses**, **Business & Invoice Setup** (Seller Info, Invoice Details, Bank & UPI, Terms & Conditions, Signature), **Invoice Templates**, **Backup & Restore**, **Trash**.
 - **Drawers**: adding and editing open a drawer from the right. A drawer opened from another drawer sits on top of it (narrower, so the first one shows behind it); **Esc** closes only the top one.
 - **Database button** at the bottom of the sidebar: green "Connected" or red "Not connected", with an upward dropdown to *Connect Database* and *Disconnect Database*.
@@ -38,6 +38,7 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
 ## 3. Database (CSV) connection
 
+- **Welcome window** (first visit): offers to set up a business, try the sample data or choose an existing data folder. It can be closed with ✕ or Esc; the Welcome bar on Generate Invoice opens it again.
 - **Database lock window**: whenever the database is not connected, a window with the title "Connect your database to continue" covers the app. It has no close button and cannot be dismissed with Esc or by clicking outside. It explains why and has one **Connect Database** button. It closes by itself as soon as the database is connected, and comes back if the database is disconnected. (If the browser cannot open folders, it says to use Chrome or Edge.)
 - **Connect Database**: choose the `csv` folder; the app connects all six files together and validates each one. The button first tries the folder used last time (asking for permission) and only then opens the folder picker. A wrong folder keeps the lock open with a clear message.
 - **Auto-reconnect** on the next visit when the browser still holds permission; the lock appears only if that fails.
@@ -124,6 +125,7 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 - If the invoice date moves into another financial year, an auto-generated number moves with it.
 - Settings on the *Invoice Details* page: auto-number on/off, editable prefix, "Use next number for this invoice" button.
 - A **testing reset button** "Reset invoice number (testing)" (hide it for production with `SHOW_TEST_TOOLS = false` in `app.js`).
+- Also for testing, hidden by the same switch: **Clear browser data (testing)** in the **Database** menu. It removes this app's browser storage and the remembered data folder, then reloads as on a first visit. The data folder and its files are not changed.
 
 ---
 
@@ -258,7 +260,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 - Running costs that are not stock for sale, in `expenses.csv`: date, category (Rent, Electricity, Salaries & wages, Transport & delivery, Phone & internet, Repairs & maintenance and more, or your own), amount paid, paid to, mode and reference, note.
 - **GST bill**: tick it and choose the rate; the app works out the GST inside the amount (CGST+SGST or IGST from the supplier's GSTIN). With the supplier's GSTIN the GST counts as credit (ITC); without it, it is part of the cost.
-- Cards: this month (compared with last month), this financial year, GST credit, biggest category this month. A strip of categories with their totals (click one to filter), period filter, search, sorting, a total row.
+- Cards: this month (compared with last month), this financial year, GST credit, biggest category this month. **Spending by category** cards on one line (All first, then each category with its amount and share, biggest first; click to filter). With more than seven categories the smallest are behind a **+ N more** card. On narrower screens the cards wrap. Period filter, search, sorting, a total row.
 
 ---
 
