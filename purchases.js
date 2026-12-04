@@ -1515,7 +1515,7 @@ const sdFile = (kind, supplier) => `${kind}-${String(supplier.name || 'supplier'
 // The page: your business on the left, the title on the right, then who it is for.
 function sdPage(title, sub, supplier, body) {
   const s = S.seller || {};
-  const sellerLines = [s.addr ? esc(s.addr).replace(/\n/g, '<br>') : '', s.gstin ? `GSTIN: ${esc(s.gstin)}` : '', [s.mobile ? `Phone: ${esc(s.mobile)}` : '', s.email ? esc(s.email) : ''].filter(Boolean).join(' · ')].filter(Boolean).join('<br>');
+  const sellerLines = [s.addr ? esc(s.addr).replace(/\n/g, '<br>') : '', sellerGstinShown(s) ? `GSTIN: ${esc(s.gstin)}` : '', [s.mobile ? `Phone: ${esc(s.mobile)}` : '', s.email ? esc(s.email) : ''].filter(Boolean).join(' · ')].filter(Boolean).join('<br>');
   const supLines = [supplier.address ? esc(supplier.address).replace(/\n/g, '<br>') : '', supplier.gstin ? `GSTIN: ${esc(supplier.gstin)}` : '', supplier.phone ? `Phone: ${esc(supplier.phone)}` : ''].filter(Boolean).join('<br>');
   return `<div class="statement-doc" style="font-family:Inter,Arial,Helvetica,sans-serif;color:#0f172a;background:#fff;width:100%;box-sizing:border-box;padding:4px 6px">
     <table style="width:100%;border-collapse:collapse"><tr>

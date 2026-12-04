@@ -12,12 +12,59 @@ const CSV_HANDLE_STORE = 'directories';
 const CSV_DIRECTORY_KEY = 'app-csv-folder';
 const STATES = [['01', 'Jammu & Kashmir'], ['02', 'Himachal Pradesh'], ['03', 'Punjab'], ['04', 'Chandigarh'], ['05', 'Uttarakhand'], ['06', 'Haryana'], ['07', 'Delhi'], ['08', 'Rajasthan'], ['09', 'Uttar Pradesh'], ['10', 'Bihar'], ['11', 'Sikkim'], ['12', 'Arunachal Pradesh'], ['13', 'Nagaland'], ['14', 'Manipur'], ['15', 'Mizoram'], ['16', 'Tripura'], ['17', 'Meghalaya'], ['18', 'Assam'], ['19', 'West Bengal'], ['20', 'Jharkhand'], ['21', 'Odisha'], ['22', 'Chhattisgarh'], ['23', 'Madhya Pradesh'], ['24', 'Gujarat'], ['26', 'Dadra & Nagar Haveli and Daman & Diu'], ['27', 'Maharashtra'], ['29', 'Karnataka'], ['30', 'Goa'], ['31', 'Lakshadweep'], ['32', 'Kerala'], ['33', 'Tamil Nadu'], ['34', 'Puducherry'], ['35', 'Andaman & Nicobar'], ['36', 'Telangana'], ['37', 'Andhra Pradesh'], ['38', 'Ladakh']];
 const LABELS = ['ORIGINAL FOR RECIPIENT', 'DUPLICATE FOR TRANSPORTER', 'TRIPLICATE FOR SUPPLIER'];
-const QUANTITY_UNITS = ['Nos', 'Kg', 'Gm', 'Litre', 'Metre', 'Sq. metre', 'Box', 'Packet', 'Set', 'Pair', 'Dozen'];
+const QUANTITY_UNITS = ['Nos', 'Kg', 'Gm', 'Litre', 'Metre', 'Sq. metre', 'Box', 'Packet', 'Set', 'Pair', 'Dozen', 'Quintal', 'Tonne', 'Bag', 'Crate', 'Bunch'];
 // GST rates after the 22 Sep 2025 reform (56th GST Council): 0, 5, 18 and the 40% slab for select luxury/sin goods.
 // 12% and 28% were removed; they are still accepted for older invoices/items and shown as "old rate".
 const GST_RATES = [0, 5, 18, 40];
 const LEGACY_GST_RATES = [12, 28];
 const KNOWN_GST_RATES = [...GST_RATES, ...LEGACY_GST_RATES].sort((a, b) => a - b);
+// The seller's tax type: 'gst' (a tax invoice, the default), 'none' (a plain bill) or 'own' (a named fee, for example a mandi fee).
+const TAX_MODES = [['gst', 'GST: a tax invoice with GSTIN, HSN and GST'], ['none', 'No tax: a plain bill or bill of supply'], ['own', 'My own tax or fee, for example a mandi fee']];
+const taxModeOf = seller => (seller && (seller.taxMode === 'none' || seller.taxMode === 'own') ? seller.taxMode : 'gst');
+// Whether the seller's GSTIN is printed: on GST invoices unless switched off; on a bill of supply (No tax) whenever the seller has one,
+// because a registered seller's bill of supply must carry it (CGST Rule 49). Never on a bill with your own fee.
+const sellerGstinShown = seller => Boolean(seller?.gstin) && (taxModeOf(seller) === 'none' || (taxModeOf(seller) === 'gst' && seller.showGstin !== false));
+const taxNameOf = seller => String(seller?.taxName || '').trim() || 'Fee';
+const billTitleOf = seller => String(seller?.billTitle || '').trim() || 'BILL';
+const invoiceTaxMode = () => taxModeOf(S.seller);                                          // the invoice on the sheet
+const businessTaxMode = () => taxModeOf((archivePreviewOriginalState || S).seller);       // the business using the app (not an invoice being viewed)
+const itemFeeOf = v => { const n = Number(String(v ?? '').trim().replace('%', '')); return Number.isFinite(n) && n > 0 && n <= 100 ? Math.round(n * 100) / 100 : 0; };
+// The tax fields the item forms ask for: one for each tax type that your seller profiles (or the invoice) use,
+// so an item is filled in once and works under every seller. The list and the invoice use the one of the active seller.
+// HSN/SAC is shown for GST sellers and for a No tax seller who has a GSTIN (a registered seller's bill of supply needs it).
+const itemHsnShown = () => businessTaxMode() === 'gst' || (businessTaxMode() === 'none' && Boolean((archivePreviewOriginalState || S).seller?.gstin));
+function itemFormTaxFields() {
+  const modes = new Set([businessTaxMode(), ...sellerProfiles.map(taxModeOf)]);
+  const own = sellerProfiles.find(p => taxModeOf(p) === 'own' && String(p.taxName || '').trim()) || (taxModeOf(S.seller) === 'own' ? S.seller : null);
+  return { gst: modes.has('gst'), fee: modes.has('own'), feeName: own ? taxNameOf(own) : 'Own tax', hsn: modes.has('gst') || sellerProfiles.some(p => taxModeOf(p) === 'none' && p.gstin) || itemHsnShown() };
+}
+// The tax % an item carries on an invoice: its GST rate, its fee, or nothing.
+function itemTaxFor(item) {
+  const mode = invoiceTaxMode();
+  return mode === 'none' ? 0 : mode === 'own' ? (+item?.fee > 0 ? +item.fee : 0) : normalizeItemGst(item?.gst);
+}
+// The seller changed (another profile): the rows get the tax of the new tax type, and the price mode is plain for a bill.
+function refreshRowTaxes(previousMode) {
+  const mode = invoiceTaxMode();
+  if (mode !== 'gst' && S.priceMode === 'incl') S.priceMode = 'excl';
+  (S.items || []).forEach(row => {
+    const name = String(row.name || '').trim().toLowerCase();
+    const item = name ? catalogItems.find(c => String(c.name || '').trim().toLowerCase() === name) : null;
+    if (mode === 'none') row.gst = 0;
+    else if (item) row.gst = itemTaxFor(item);
+    else if (mode === 'own' && previousMode !== 'own') row.gst = 0;
+  });
+}
+// Called on every render: keeps the invoice consistent with the tax type, and sets the page classes the layout uses.
+function enforceTaxMode() {
+  const mode = invoiceTaxMode();
+  if (mode !== 'gst' && S.priceMode === 'incl') S.priceMode = 'excl';
+  if (mode === 'none') (S.items || []).forEach(row => { if (+row.gst) row.gst = 0; });
+  const page = businessTaxMode();
+  document.body.classList.toggle('tax-nongst', page !== 'gst');
+  document.body.classList.toggle('tax-mode-none', page === 'none');
+  document.body.classList.toggle('tax-mode-own', page === 'own');
+}
 const isLegacyGst = rate => LEGACY_GST_RATES.includes(Number(rate));
 const gstLabel = rate => (isLegacyGst(rate) ? `${rate}% (old rate)` : `${rate}%`);
 // Rates offered in a dropdown: the current ones, plus the item's own old rate so existing data still displays correctly.
@@ -1248,9 +1295,10 @@ function profileCurrent(kind) {
 function applyProfile(kind, profile) {
   if (!profile) return;   // nothing to apply (for example an empty list)
   if (kind === 'seller') {
-    const previousState = S.seller.state;
+    const previousState = S.seller.state, previousMode = taxModeOf(S.seller);
     const { sig, signName, ...seller } = structuredClone(profile);
     S.seller = seller;
+    if (taxModeOf(S.seller) !== previousMode) refreshRowTaxes(previousMode);
     if (!S.meta.pos || S.meta.pos === previousState) S.meta.pos = placeOfSupplyFor(S.customer);
     // each seller has its own signature: choosing the seller puts its signature (or none) on the invoice
     S.sign = { ...S.sign, sig: sig || null, companyName: signName || profile.name };
@@ -1265,11 +1313,12 @@ function applyProfile(kind, profile) {
 function profileMatchesCurrent(kind, profile) {
   const current = profileCurrent(kind);
   const fields = kind === 'seller'
-    ? ['name', 'gstin', 'addr', 'mobile', 'email', 'state', 'logo']
+    ? ['name', 'gstin', 'addr', 'mobile', 'email', 'state', 'logo', 'taxName', 'billTitle']
     : kind === 'bank'
       ? ['bank', 'acc', 'ifsc', 'branch', 'upi', 'qrAmt']
       : [];
   if (kind === 'terms') return JSON.stringify(profile.terms) === JSON.stringify(current.terms || []);
+  if (kind === 'seller' && (profileShowGstin(profile.showGstin) !== profileShowGstin(current.showGstin) || taxModeOf(profile) !== taxModeOf(current))) return false;
   return fields.every(field => (field === 'logo' ? sameImage(profile.logo, current.logo) : String(profile[field] ?? '') === String(current[field] ?? '')));
 }
 
@@ -1279,7 +1328,7 @@ function activeProfileIndex(kind) {
 
 function profileFields(kind) {
   if (kind === 'seller') return [
-    ['name', 'Business name', 'text', true], ['gstin', 'GSTIN', 'text'], ['addr', 'Address', 'text', true],
+    ['name', 'Business name', 'text', true], ['gstin', 'GSTIN', 'text'], ['showGstin', 'Show my GSTIN on invoices', 'checkbox'], ['taxMode', 'Tax type', 'taxmode'], ['taxName', 'Name of your tax or fee', 'text'], ['billTitle', 'Title printed on the bill', 'text'], ['addr', 'Address', 'text', true],
     ['mobile', 'Mobile', 'tel'], ['email', 'Email', 'email'], ['state', 'Seller state', 'state'], ['logo', 'Logo image', 'file'],
     ['sig', 'Signature image', 'file'], ['signName', 'Name shown below signature', 'text']
   ];
@@ -1290,9 +1339,30 @@ function profileFields(kind) {
   return [['profileName', 'Set name', 'text', true], ['terms', 'Terms (one per line)', 'textarea', true]];
 }
 
+// true unless the profile says no (a missing value, as in older files, means show)
+const profileShowGstin = v => v === undefined || v === null || v === '' ? true : !(v === false || /^(false|no|n|0|hide|hidden)$/i.test(String(v).trim()));
+const taxModeSelectHTML = value => `<label class="customer-drawer-field profile-drawer-wide" data-field="taxMode">Tax type<select class="form-select" name="taxMode" data-taxmode-select>${TAX_MODES.map(([v, l]) => `<option value="${v}" ${v === taxModeOf({ taxMode: value }) ? 'selected' : ''}>${l}</option>`).join('')}</select><small class="form-text" data-taxmode-hint ${taxModeOf({ taxMode: value }) === 'none' ? '' : 'hidden'}>If you enter a GSTIN above, it is printed on the bill together with the HSN/SAC codes and your customer\'s GSTIN: a GST-registered seller\'s bill of supply must show them.</small></label>`;
+// The coloured label under a seller's name in the Seller Info list: its tax type.
+const profileTaxBadgeHTML = profile => { const mode = taxModeOf(profile); return `<div><span class="tax-badge is-${mode}">${mode === 'gst' ? 'GST' : mode === 'none' ? 'No tax (plain bill)' : `Own tax: ${esc(profile.taxName)}`}</span></div>`; };
+const taxFieldHidden = (key, mode) => (key === 'taxName' ? mode !== 'own' : key === 'billTitle' ? mode === 'gst' : key === 'showGstin' ? mode !== 'gst' : false);
+// Show only the fields that belong to the chosen tax type.
+function syncTaxFields(root) {
+  const select = root?.querySelector?.('[data-taxmode-select]');
+  if (!select) return;
+  const hint = root.querySelector('[data-taxmode-hint]');
+  if (hint) hint.hidden = select.value !== 'none';
+  ['taxName', 'billTitle', 'showGstin'].forEach(key => { const el = root.querySelector(`[data-field="${key}"]`); if (el) el.hidden = taxFieldHidden(key, select.value); });
+}
+document.addEventListener('change', e => { if (e.target.matches?.('[data-taxmode-select]')) syncTaxFields(e.target.closest('form')); });
+// the label of a profile checkbox (the GSTIN one carries a short reminder)
+const profileCheckLabel = (key, label) => esc(label) + (key === 'showGstin' ? ' <small class="text-muted">(a GST-registered seller must show it on a tax invoice)</small>' : '');
 function normalizeProfile(kind, values) {
   if (kind === 'seller') return {
     name: String(values.name || '').trim(), gstin: String(values.gstin || '').trim(),
+    showGstin: profileShowGstin(values.showGstin),             // false = the GSTIN is left off the invoice
+    taxMode: taxModeOf(values),                                  // 'gst' (default), 'none' or 'own'
+    taxName: String(values.taxName || '').trim(),                // the name of your own tax or fee
+    billTitle: String(values.billTitle || '').trim(),            // the title printed on a bill (none / own)
     addr: String(values.addr || '').trim(), mobile: String(values.mobile || '').trim(),
     email: String(values.email || '').trim(), state: normalizeSellerState(values.state),
     logo: String(values.logo || '').trim() || null,
@@ -1987,6 +2057,7 @@ function save() {
   // GST included in one saved invoice's lines.
   function invoiceGstAmount(invoice) {
     const snap = invoice.snapshot || {};
+    if (taxModeOf(snap.seller) !== 'gst') return 0;
     const incl = snap.priceMode === 'incl';
     return (snap.items || []).reduce((sum, line) => {
       const g = +line.gst || 0, base = (+line.rate || 0) * (+line.qty || 0) - (+line.disc || 0);
@@ -2639,7 +2710,12 @@ function save() {
     Packet: ['packet', 'packets', 'pkt', 'pkts', 'pack', 'packs'],
     Set: ['set', 'sets'],
     Pair: ['pair', 'pairs', 'pr'],
-    Dozen: ['dozen', 'dozens', 'dz', 'doz']
+    Dozen: ['dozen', 'dozens', 'dz', 'doz'],
+    Quintal: ['quintal', 'quintals', 'qtl', 'qntl'],
+    Tonne: ['tonne', 'tonnes', 'ton', 'tons', 'mt'],
+    Bag: ['bag', 'bags', 'bori', 'sack', 'sacks'],
+    Crate: ['crate', 'crates', 'peti', 'tokri'],
+    Bunch: ['bunch', 'bunches', 'gaddi', 'bundle', 'bundles']
   };
   const unitFromText = value => {
     const text = String(value ?? '').trim().toLowerCase();
@@ -2742,10 +2818,11 @@ function save() {
       : [];
     return {
       name: String(raw.name).trim(),
-      hsn: String(raw.hsn).trim(),
+      hsn: String(raw.hsn ?? '').trim(),
       rate: Number(raw.rate),
       unit: normalizeItemUnit(raw.unit),
       gst: normalizeItemGst(raw.gst),
+      fee: itemFeeOf(raw.fee),   // your own tax or fee in %, used when the seller's tax type is "own"
       cost: Number.isFinite(cost) && cost > 0 ? cost : 0,
       stock: parseStockValue(raw.stock),
       wholesaleRate: Number(raw.wholesaleRate) > 0 ? Number(raw.wholesaleRate) : 0,
@@ -2759,8 +2836,9 @@ function save() {
 
   // Blocking problems (returns a message) – used by the add form and the edit drawer.
   function itemValidationError(item, rateText = String(item.rate)) {
-    if (!item.name || !item.hsn || !rateText || !Number.isFinite(item.rate) || item.rate < 0) return 'Enter an item name, HSN/SAC, and a retail price of 0 or more.';
-    if (!hsnIsValid(item.hsn)) return 'HSN/SAC must be numbers only, with 4, 6 or 8 digits.';
+    const gstMode = businessTaxMode() === 'gst';   // HSN/SAC is only needed on GST invoices
+    if (!item.name || (gstMode && !item.hsn) || !rateText || !Number.isFinite(item.rate) || item.rate < 0) return gstMode ? 'Enter an item name, HSN/SAC, and a retail price of 0 or more.' : 'Enter an item name and a retail price of 0 or more.';
+    if (item.hsn && !hsnIsValid(item.hsn)) return 'HSN/SAC must be numbers only, with 4, 6 or 8 digits.';
     if (!Number.isFinite(item.cost) || item.cost < 0) return 'Purchase price cannot be negative.';
     if (itemTracksStock(item) && item.stock < 0) return 'Stock cannot be negative. Enter 0 or more, or leave it blank to not track stock.';
     return '';
@@ -2769,9 +2847,10 @@ function save() {
   // Non-blocking hints shown after saving.
   function itemWarnings(item) {
     const warnings = [];
-    if (item.gst === 0) warnings.push('0% GST applies only to exempt or nil-rated items. Check that this is correct.');
-    if (isLegacyGst(item.gst)) warnings.push(`${item.gst}% was removed in the 22 Sep 2025 GST reform (rates are now 0%, 5%, 18% and 40%). Check the current rate for this item.`);
-    if (item.gst === 40) warnings.push('40% applies only to select luxury and sin goods (for example tobacco, pan masala, aerated drinks, high-end cars). Check that this is correct.');
+    const gstMode = businessTaxMode() === 'gst';
+    if (gstMode && item.gst === 0) warnings.push('0% GST applies only to exempt or nil-rated items. Check that this is correct.');
+    if (gstMode && isLegacyGst(item.gst)) warnings.push(`${item.gst}% was removed in the 22 Sep 2025 GST reform (rates are now 0%, 5%, 18% and 40%). Check the current rate for this item.`);
+    if (gstMode && item.gst === 40) warnings.push('40% applies only to select luxury and sin goods (for example tobacco, pan masala, aerated drinks, high-end cars). Check that this is correct.');
     if (item.cost > 0 && item.cost > item.rate) warnings.push('The purchase price is higher than the selling rate (negative margin).');
     if (item.wholesaleRate > 0 && item.wholesaleRate > item.rate) warnings.push('The wholesale rate is higher than the retail rate.');
     if (item.wholesaleRate > 0 && item.cost > 0 && item.cost > item.wholesaleRate) warnings.push('The purchase price is higher than the wholesale rate (negative margin on wholesale sales).');
@@ -2839,10 +2918,11 @@ function save() {
       active: findColumn('active', 'status'),
       wholesale: findColumn('wholesalerate', 'wholesaleprice', 'wholesale'),
       stock: findColumn('stock', 'stockonhand', 'quantityonhand', 'openingstock', 'stockqty', 'qtyinstock'),
+      fee: findColumn('fee', 'feepercent', 'taxpercent', 'owntax', 'mandifee'),
       history: findColumn('pricehistory', 'history')
     };
     if (columns.name < 0) throw new Error('A "name" column is required.');
-    if (columns.hsn < 0) throw new Error('An "hsn/sac" column is required.');
+    if (columns.hsn < 0 && businessTaxMode() === 'gst') throw new Error('An "hsn/sac" column is required.');
     if (columns.rate < 0) throw new Error('A "Retail price" column is required.');
     const notes = { examples: 0, unit: 0, gst: 0 };
     if (rows.length < 2) return { items: [], invalidRows: 0, notes };
@@ -2861,7 +2941,7 @@ function save() {
       const hsn = String(values[columns.hsn] || '').trim();
       const rawRate = String(values[columns.rate] || '').trim().replace(/,/g, '');
       const rate = Number(rawRate);
-      if (!name || !hsn || !rawRate || !Number.isFinite(rate) || rate < 0) {
+      if (!name || (!hsn && businessTaxMode() === 'gst') || !rawRate || !Number.isFinite(rate) || rate < 0) {
         invalidRows++;
         return [];
       }
@@ -2873,6 +2953,7 @@ function save() {
       }
       return [normalizeItem({
         name, hsn, rate, unit, gst, history,
+        fee: columns.fee < 0 ? 0 : values[columns.fee],
         cost: columns.cost < 0 ? 0 : String(values[columns.cost] || '').replace(/,/g, ''),
         stock: columns.stock < 0 ? '' : values[columns.stock],
         wholesaleRate: columns.wholesale < 0 ? 0 : String(values[columns.wholesale] || '').replace(/,/g, ''),
@@ -2886,9 +2967,9 @@ function save() {
 
   function itemCsvContent(items) {
     const escapeCsv = value => `"${csvSafeText(value).replace(/"/g, '""')}"`;
-    return `\uFEFFname,hsn/sac,rate,unit,gst,cost,active,price_history,stock,wholesale_rate\r\n${items.map(item => [item.name, item.hsn, item.rate, normalizeItemUnit(item.unit), normalizeItemGst(item.gst),
+    return `\uFEFFname,hsn/sac,rate,unit,gst,cost,active,price_history,stock,wholesale_rate,fee\r\n${items.map(item => [item.name, item.hsn, item.rate, normalizeItemUnit(item.unit), normalizeItemGst(item.gst),
       item.cost > 0 ? item.cost : '', item.active === false ? 'no' : 'yes', item.history?.length ? JSON.stringify(item.history) : '',
-      itemTracksStock(item) ? item.stock : '', item.wholesaleRate > 0 ? item.wholesaleRate : '']
+      itemTracksStock(item) ? item.stock : '', item.wholesaleRate > 0 ? item.wholesaleRate : '', item.fee > 0 ? item.fee : '']
       .map(escapeCsv).join(',')).join('\r\n')}${items.length ? '\r\n' : ''}`;
   }
 
@@ -2922,11 +3003,12 @@ function save() {
   }
 
   function itemDirectoryHTML() {
+    const taxMode = businessTaxMode(), tf = itemFormTaxFields();
     return `
       <div class="kpi-grid" id="itemKpis">${itemKpisHTML()}</div>
       <div class="customer-import-controls">
         <div class="customer-import-heading">
-          <div><strong>Import items from another CSV</strong><div class="form-text">Easiest: download the template. It has the same columns as the item list and one example row (it is not imported). Required: Item name, HSN/SAC, Retail price. Optional: Purchase price, Wholesale price, Stock (blank = not tracked), Unit (defaults to Nos), GST % (0, 5, 18 or 40; defaults to 18), Active (yes/no). Items already in the list are skipped.</div></div>
+          <div><strong>Import items from another CSV</strong><div class="form-text">Easiest: download the template. It has the same columns as the item list and one example row (it is not imported). ${taxMode === 'gst' ? 'Required: Item name, HSN/SAC, Retail price. Optional: Purchase price, Wholesale price, Stock (blank = not tracked), Unit (defaults to Nos), GST % (0, 5, 18 or 40; defaults to 18), Active (yes/no). Items already in the list are skipped.' : 'Required: Item name, Retail price. Optional: HSN/SAC, Fee % (your own tax or fee), Purchase price, Wholesale price, Stock (blank = not tracked), Unit (defaults to Nos), Active (yes/no). Items already in the list are skipped.'}</div></div>
           <button class="btn btn-sm btn-outline-secondary" type="button" data-item-template>Download CSV template</button>
         </div>
         <label class="upload-drop" for="itemCsvFile"><input type="file" class="upload-input" id="itemCsvFile" accept=".csv,text/csv" title="Choose an item CSV file to import">${UPLOAD_ICON}<strong>Choose a CSV file</strong><span>or drop it here</span></label>
@@ -2942,13 +3024,13 @@ function save() {
           <div class="customer-drawer-body">
             <div class="profile-drawer-grid">
               <label class="customer-drawer-field" data-field="name">Item name<input class="form-control" name="name" required maxlength="200" placeholder="Enter product or service name"></label>
-              <label class="customer-drawer-field" data-field="hsn">HSN/SAC<input class="form-control" name="hsn" required maxlength="50" placeholder="Enter HSN/SAC code">${hsnHintHTML('')}</label>
+              ${tf.hsn ? `<label class="customer-drawer-field" data-field="hsn">HSN/SAC<input class="form-control" name="hsn" ${taxMode === 'gst' ? 'required' : ''} maxlength="50" placeholder="Enter HSN/SAC code">${hsnHintHTML('')}</label>` : ''}
               <label class="customer-drawer-field" data-field="cost">Purchase price<input class="form-control" name="cost" type="number" min="0" step="any" placeholder="Optional – what you pay for it"></label>
               <label class="customer-drawer-field" data-field="rate">Retail price<input class="form-control" name="rate" type="number" min="0" step="any" required placeholder="Price per unit for retail customers"></label>
               <label class="customer-drawer-field" data-field="wholesaleRate">Wholesale price<input class="form-control" name="wholesaleRate" type="number" min="0" step="any" placeholder="Optional" title="Used for customers on the Wholesale price list"></label>
               <label class="customer-drawer-field" data-field="stock">Opening stock<input class="form-control" name="stock" type="number" step="any" placeholder="Optional – blank means not tracked" title="Leave blank to not track stock for this item"></label>
               <label class="customer-drawer-field" data-field="unit">Unit${itemUnitSelectHTML('Nos')}</label>
-              <label class="customer-drawer-field" data-field="gst">GST %${itemGstSelectHTML(18)}</label>
+              ${tf.gst ? `<label class="customer-drawer-field" data-field="gst">GST %${itemGstSelectHTML(18)}</label>` : ''}${tf.fee ? `<label class="customer-drawer-field" data-field="fee">${esc(tf.feeName)} %<input class="form-control" name="fee" type="number" min="0" max="100" step="any" placeholder="For example 1 or 1.05"></label>` : ''}
             </div>
           </div>
           <footer class="customer-drawer-footer">
@@ -2960,7 +3042,7 @@ function save() {
       <div class="customer-directory-heading"><strong>Item list</strong>
         <div class="customer-directory-tools">
           <select class="form-select form-select-sm customer-filter-select" id="itemFilterSelect" data-item-filter-select aria-label="Filter items">
-            ${ITEM_FILTERS.map(([value, label]) => `<option value="${value}" ${itemFilter === value ? 'selected' : ''}>${label}</option>`).join('')}
+            ${ITEM_FILTERS.filter(([value]) => taxMode === 'gst' || value !== 'oldgst').map(([value, label]) => `<option value="${value}" ${itemFilter === value ? 'selected' : ''}>${taxMode !== 'gst' && value === 'missing' ? 'Missing rate' : label}</option>`).join('')}
           </select>
           <div class="directory-search-control">
             <input class="form-control form-control-sm directory-search" type="search" data-directory-search="item" value="${esc(directorySearch.item)}" placeholder="Search items…" aria-label="Search items">
@@ -3037,7 +3119,7 @@ function save() {
     });
     return catalogItems.map((item, index) => {
       const s = stats.get(String(item.name || '').trim().toLowerCase()) || { qty: 0, revenue: 0, last: '' };
-      const invalidHsn = !hsnIsValid(item.hsn);
+      const invalidHsn = businessTaxMode() === 'gst' && !hsnIsValid(item.hsn);
       return {
         item, index, ...s,
         sold: Boolean(s.last),
@@ -3085,7 +3167,7 @@ function save() {
       card('kpi-violet', 'Top Revenue Item', bestRevenue ? esc(bestRevenue.item.name) : '—', bestRevenue ? `${rs(bestRevenue.revenue)} billed` : 'No sales yet'),
       card('kpi-amber', 'Not Sold (90 days)', String(unsold), 'No sale in 90 days or never', 'unsold'),
       card('kpi-red', 'Low Stock', String(lowStock), 'Under 10 in stock (red under 5)', 'lowstock'),
-      card('kpi-rose', 'Missing Details', String(missing), 'Missing / invalid HSN or ₹0 rate', 'missing')
+      card('kpi-rose', 'Missing Details', String(missing), businessTaxMode() === 'gst' ? 'Missing / invalid HSN or ₹0 rate' : '₹0 rate', 'missing')
     ].join('');
   }
 
@@ -3106,7 +3188,7 @@ function save() {
     margin: r => (r.margin === null ? -Infinity : r.margin),
     unit: r => String(r.item.unit || 'Nos').toLowerCase(),
     stock: r => (itemTracksStock(r.item) ? r.item.stock : -Infinity),
-    gst: r => normalizeItemGst(r.item.gst),
+    gst: r => (businessTaxMode() === 'own' ? (+r.item.fee || 0) : normalizeItemGst(r.item.gst)),
     qty: r => r.qty,
     revenue: r => r.revenue,
     last: r => r.last,
@@ -3119,10 +3201,10 @@ function save() {
     if (!selectedItems.size) return `<div class="bulk-bar" role="region" aria-label="Bulk actions">${undoButton}</div>`;
     return `<div class="bulk-bar" role="region" aria-label="Bulk actions">
       <span class="bulk-count"><strong>${selectedItems.size}</strong> selected</span>
-      <div class="bulk-gst">
+      ${businessTaxMode() === 'gst' ? `<div class="bulk-gst">
         <select class="form-select form-select-sm" id="bulkGstSelect" aria-label="GST rate to apply">${GST_RATES.map(rate => `<option value="${rate}" ${rate === 18 ? 'selected' : ''}>${rate}%</option>`).join('')}</select>
         <button type="button" class="btn btn-sm btn-outline-primary" data-item-bulk="gst">Set GST %</button>
-      </div>
+      </div>` : ''}
       <div class="bulk-gst">
         <select class="form-select form-select-sm" id="bulkUnitSelect" aria-label="Unit to apply">${QUANTITY_UNITS.map(unit => `<option value="${esc(unit)}" ${unit === 'Nos' ? 'selected' : ''}>${esc(unit)}</option>`).join('')}</select>
         <button type="button" class="btn btn-sm btn-outline-primary" data-item-bulk="unit">Set unit</button>
@@ -3161,14 +3243,14 @@ function save() {
       ? pageRows.map(({ item, index, qty, revenue, last, sold, margin, active, invalidHsn, duplicate }) => {
         return `<tr class="${active ? '' : 'item-inactive-row'} ${selectedItems.has(index) ? 'item-selected-row' : ''}">
           <th scope="row" class="item-select-cell directory-row-number"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-item-select="${index}" ${selectedItems.has(index) ? 'checked' : ''} aria-label="Select ${esc(item.name)}"><span>${index + 1}</span></div></th>
-          <td class="item-name-cell"><button type="button" class="item-name-link" data-item-detail="${index}" title="View item details">${esc(item.name)}</button>${duplicate ? ' <span class="badge text-bg-warning" title="Another item has the same or a very similar name">Duplicate?</span>' : ''}
-            <div class="item-sub"><span class="item-sub-label">HSN/SAC</span> <span class="item-sub-value">${String(item.hsn || '').trim() ? esc(item.hsn) : '—'}</span>${invalidHsn ? ` <span class="badge text-bg-warning" title="HSN/SAC should be 4, 6 or 8 digits">${String(item.hsn || '').trim() ? 'Invalid' : 'Missing'}</span> ${gstHsnLinkHTML('Check ↗')}` : ''}</div></td>
+          <td class="item-name-cell"><button type="button" class="item-name-link" data-item-detail="${index}" title="View item details">${esc(item.name)}</button>${duplicate ? ' <span class="badge text-bg-warning" title="Another item has the same or a very similar name">Duplicate?</span>' : ''}${itemHsnShown() ? `
+            <div class="item-sub"><span class="item-sub-label">HSN/SAC</span> <span class="item-sub-value">${String(item.hsn || '').trim() ? esc(item.hsn) : '—'}</span>${invalidHsn ? ` <span class="badge text-bg-warning" title="HSN/SAC should be 4, 6 or 8 digits">${String(item.hsn || '').trim() ? 'Invalid' : 'Missing'}</span> ${gstHsnLinkHTML('Check ↗')}` : ''}</div>` : ''}</td>
           <td class="text-end">${item.cost > 0 ? fmt(item.cost) : '—'}</td>
           <td class="text-end">${fmt(item.rate)}${!(+item.rate > 0) ? ' <span class="badge text-bg-warning">₹0</span>' : ''}${marginLineHTML(margin)}</td>
           <td class="text-end">${item.wholesaleRate > 0 ? fmt(item.wholesaleRate) + marginLineHTML(item.cost > 0 ? (item.wholesaleRate - item.cost) / item.wholesaleRate * 100 : null) : '—'}</td>
           <td class="text-end">${stockCellHTML(item)}</td>
           <td>${esc(item.unit || 'Nos')}</td>
-          <td>${normalizeItemGst(item.gst)}%${isLegacyGst(item.gst) ? ' <span class="badge text-bg-warning" title="12% and 28% were removed in the 22 Sep 2025 GST reform – check the current rate">Old</span>' : ''}</td>
+          ${businessTaxMode() === 'none' ? '' : businessTaxMode() === 'own' ? `<td>${item.fee > 0 ? `${item.fee}%` : '—'}</td>` : `<td>${normalizeItemGst(item.gst)}%${isLegacyGst(item.gst) ? ' <span class="badge text-bg-warning" title="12% and 28% were removed in the 22 Sep 2025 GST reform – check the current rate">Old</span>' : ''}</td>`}
           <td class="text-end">${sold ? qtyText(qty) : '—'}</td>
           <td class="text-end">${sold ? rs(revenue) : '—'}</td>
           <td class="item-last-cell">${last ? esc(dt(last)) : '—'}</td>
@@ -3179,13 +3261,13 @@ function save() {
           </td>
         </tr>`;
       }).join('')
-      : `<tr><td colspan="13" class="customer-directory-empty">${query || itemFilter !== 'all' ? 'No items match your search or filter.' : 'No items added or imported yet.'}</td></tr>`;
+      : `<tr><td colspan="${businessTaxMode() === 'none' ? 12 : 13}" class="customer-directory-empty">${query || itemFilter !== 'all' ? 'No items match your search or filter.' : 'No items added or imported yet.'}</td></tr>`;
     return `
       ${itemBulkBarHTML()}
       <div class="customer-directory-table-wrap item-table-wrap">
         <table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table item-directory-table">
           <thead class="table-light"><tr>
-            <th scope="col" class="item-select-cell"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-item-select-all="${pageRows.map(row => row.index).join(',')}" ${allPageSelected ? 'checked' : ''} ${pageRows.length ? '' : 'disabled'} aria-label="Select all items on this page"><span>#</span></div></th>${sortHeader('item', 'name', 'Name', 'item-name-col')}${sortHeader('item', 'cost', 'Purchase Price', 'text-end item-price-col')}${sortHeader('item', 'rate', 'Retail Price', 'text-end item-price-col')}${sortHeader('item', 'wholesale', 'Wholesale Price', 'text-end item-price-col')}${sortHeader('item', 'stock', 'Stock', 'text-end')}${sortHeader('item', 'unit', 'Unit')}${sortHeader('item', 'gst', 'GST')}${sortHeader('item', 'qty', 'Qty Sold', 'text-end item-qty-col')}${sortHeader('item', 'revenue', 'Revenue', 'text-end')}${sortHeader('item', 'last', 'Last Sold', 'item-last-col')}${sortHeader('item', 'status', 'Active', 'text-center')}<th>Action</th>
+            <th scope="col" class="item-select-cell"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-item-select-all="${pageRows.map(row => row.index).join(',')}" ${allPageSelected ? 'checked' : ''} ${pageRows.length ? '' : 'disabled'} aria-label="Select all items on this page"><span>#</span></div></th>${sortHeader('item', 'name', 'Name', 'item-name-col')}${sortHeader('item', 'cost', 'Purchase Price', 'text-end item-price-col')}${sortHeader('item', 'rate', 'Retail Price', 'text-end item-price-col')}${sortHeader('item', 'wholesale', 'Wholesale Price', 'text-end item-price-col')}${sortHeader('item', 'stock', 'Stock', 'text-end')}${sortHeader('item', 'unit', 'Unit')}${businessTaxMode() === 'none' ? '' : sortHeader('item', 'gst', businessTaxMode() === 'own' ? esc(taxNameOf(S.seller)) : 'GST')}${sortHeader('item', 'qty', 'Qty Sold', 'text-end item-qty-col')}${sortHeader('item', 'revenue', 'Revenue', 'text-end')}${sortHeader('item', 'last', 'Last Sold', 'item-last-col')}${sortHeader('item', 'status', 'Active', 'text-center')}<th>Action</th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>
@@ -3478,7 +3560,7 @@ function save() {
     const lines = itemSalesLines(item);
     const margin = itemMargin(item);
     const notes = [];
-    if (!hsnIsValid(item.hsn)) notes.push(String(item.hsn || '').trim() ? 'HSN/SAC should be 4, 6 or 8 digits.' : 'HSN/SAC is missing.');
+    if (businessTaxMode() === 'gst' && !hsnIsValid(item.hsn)) notes.push(String(item.hsn || '').trim() ? 'HSN/SAC should be 4, 6 or 8 digits.' : 'HSN/SAC is missing.');
     if (!(+item.rate > 0)) notes.push('The selling rate is ₹0.');
     if (row.duplicate) notes.push('Another item has the same or a very similar name.');
     notes.push(...itemWarnings(item));
@@ -3502,7 +3584,7 @@ function save() {
         ${detail('Wholesale price', item.wholesaleRate > 0 ? rs(item.wholesaleRate) : '<span class="text-muted">Same as retail</span>')}
         ${detail('Retail margin', margin === null ? '—' : `<span class="${margin >= 0 ? 'text-success' : 'text-danger'}">${percentText(margin)} (${rs(item.rate - item.cost)})</span>`)}
         ${item.wholesaleRate > 0 && item.cost > 0 ? detail('Wholesale margin', (m => `<span class="${m >= 0 ? 'text-success' : 'text-danger'}">${percentText(m)} (${rs(item.wholesaleRate - item.cost)})</span>`)((item.wholesaleRate - item.cost) / item.wholesaleRate * 100)) : ''}
-        ${detail('GST', `${normalizeItemGst(item.gst)}%`)}
+        ${businessTaxMode() === 'gst' ? detail('GST', `${normalizeItemGst(item.gst)}%`) : businessTaxMode() === 'own' ? detail(esc(taxNameOf(S.seller)), item.fee > 0 ? `${item.fee}%` : '—') : ''}
         ${detail('Unit', esc(item.unit || 'Nos'))}
         ${detail('Status', item.active === false ? 'Inactive' : 'Active')}
       </div>
@@ -3679,10 +3761,11 @@ function save() {
   // The lines of one saved invoice with their taxable value and GST (after any bill-level discount).
   function reportLines(invoice) {
     const snap = invoice.snapshot || {};
+    const gstDoc = taxModeOf(snap.seller) === 'gst';   // a plain bill or your own fee carries no GST
     const incl = snap.priceMode === 'incl';
     const factor = snapshotNetFactor(snap);
     return (snap.items || []).filter(line => String(line.name || '').trim() || +line.rate).map(line => {
-      const g = +line.gst || 0, q = +line.qty || 0, r = +line.rate || 0, d = +line.disc || 0;
+      const g = gstDoc ? +line.gst || 0 : 0, q = +line.qty || 0, r = +line.rate || 0, d = +line.disc || 0;
       const base = Math.max(0, r * q - d);
       const taxable = (incl ? base / (1 + g / 100) : base) * factor;
       return { name: String(line.name || '').trim() || '(no name)', qty: q, g, taxable, tax: taxable * g / 100 };
@@ -3753,6 +3836,7 @@ function save() {
   const plCosts = () => { const m = new Map(); catalogItems.forEach(item => m.set(String(item.name || '').trim().toLowerCase(), +item.cost > 0 ? +item.cost : 0)); return m; };
 
   function reportDataset(agg) {
+    if (businessTaxMode() !== 'gst' && ['gst', 'gstpay'].includes(reportType)) reportType = 'sales';   // GST reports are for GST sellers
     const money = v => (v === null || v === undefined ? null : round2(v));
     if (reportType === 'pl') {
       const costs = plCosts();
@@ -3951,7 +4035,7 @@ function save() {
   }
 
   function reportTypeTabsHTML() {
-    return `<div class="archive-tabs rp-types" role="tablist" aria-label="Report">${REPORT_TYPES.map(([key, text]) => `<button type="button" class="archive-tab ${reportType === key ? 'is-active' : ''}" role="tab" aria-selected="${reportType === key}" data-report-type="${key}">${text}</button>`).join('')}</div>`;
+    return `<div class="archive-tabs rp-types" role="tablist" aria-label="Report">${REPORT_TYPES.filter(([key]) => businessTaxMode() === 'gst' || !['gst', 'gstpay'].includes(key)).map(([key, text]) => `<button type="button" class="archive-tab ${reportType === key ? 'is-active' : ''}" role="tab" aria-selected="${reportType === key}" data-report-type="${key}">${text}</button>`).join('')}</div>`;
   }
 
   function reportKpisHTML(agg, ds) {
@@ -4816,13 +4900,13 @@ function save() {
   function profileCsvContent(kind, profiles) {
     const quote = value => `"${csvSafeText(value).replace(/"/g, '""')}"`;
     const headers = kind === 'seller'
-      ? ['name', 'gstin', 'address', 'mobile', 'email', 'state', 'logo', 'signature', 'signature_name']
+      ? ['name', 'gstin', 'address', 'mobile', 'email', 'state', 'logo', 'signature', 'signature_name', 'show_gstin', 'tax_type', 'tax_name', 'bill_title']
       : kind === 'bank'
         ? ['bank', 'account', 'ifsc', 'branch', 'upi', 'include_invoice_total']
         : ['set_name', 'term'];
     const rows = [];
     profiles.forEach(profile => {
-      if (kind === 'seller') rows.push([profile.name, profile.gstin, profile.addr, profile.mobile, profile.email, profile.state, profile.logo || '', profile.sig || '', profile.signName || '']);
+      if (kind === 'seller') rows.push([profile.name, profile.gstin, profile.addr, profile.mobile, profile.email, profile.state, profile.logo || '', profile.sig || '', profile.signName || '', profile.showGstin === false ? 'false' : 'true', taxModeOf(profile), profile.taxName || '', profile.billTitle || '']);
       else if (kind === 'bank') rows.push([profile.bank, profile.acc, profile.ifsc, profile.branch, profile.upi, profile.qrAmt ? 'true' : 'false']);
       else profile.terms.forEach(term => rows.push([profile.profileName, term]));
     });
@@ -4849,7 +4933,7 @@ function save() {
     };
     if (kind === 'seller') {
       const cols = {
-        name: requiredColumn('name', 'businessname'), gstin: optionalColumn('gstin'),
+        name: requiredColumn('name', 'businessname'), gstin: optionalColumn('gstin'), showGstin: optionalColumn('showgstin', 'showgstinoninvoices', 'showmygstinoninvoices'), taxMode: optionalColumn('taxtype', 'taxmode'), taxName: optionalColumn('taxname', 'feename'), billTitle: optionalColumn('billtitle', 'title'),
         addr: requiredColumn('address', 'addr', 'billingaddress'), mobile: optionalColumn('mobile', 'phone'),
         email: optionalColumn('email'), state: optionalColumn('state', 'sellerstate'), logo: optionalColumn('logo', 'logourl', 'logopath'),
         sig: optionalColumn('signature', 'sig', 'signatureimage'), signName: optionalColumn('signaturename', 'signname', 'namebelowsignature', 'nameshownbelowsignature')
@@ -4912,9 +4996,10 @@ function save() {
         : 'Printed at the bottom of your invoices. Write one term per line.';
     const drawerField = field => {
       const [key, label, type] = field;
+      if (type === 'taxmode') return taxModeSelectHTML('gst');
       if (type === 'file') return pictureFieldHTML(key, label, '');
-      if (type === 'checkbox') return `<label class="form-check profile-drawer-check" data-field="${key}">${fieldInput(field, '', false)}<span class="form-check-label">${esc(label)}</span></label>`;
-      return `<label class="customer-drawer-field ${type === 'textarea' ? 'profile-drawer-wide' : ''}" data-field="${key}">${esc(label)}${fieldInput(field, kind === 'terms' && key === 'terms' ? [] : '', false)}</label>`;
+      if (type === 'checkbox') return `<label class="form-check profile-drawer-check ${key === 'showGstin' ? 'profile-drawer-wide' : ''}" data-field="${key}" ${taxFieldHidden(key, 'gst') ? 'hidden' : ''}>${fieldInput(field, key === 'showGstin', false)}<span class="form-check-label">${profileCheckLabel(key, label)}</span></label>`;
+      return `<label class="customer-drawer-field ${type === 'textarea' || key === 'taxName' || key === 'billTitle' ? 'profile-drawer-wide' : ''}" data-field="${key}" ${kind === 'seller' && taxFieldHidden(key, 'gst') ? 'hidden' : ''}>${esc(label)}${fieldInput(field, kind === 'terms' && key === 'terms' ? [] : '', false)}</label>`;
     };
     const fieldInput = ([key, label, type, required], value = '', editing = false) => {
       const attrs = `${required ? 'required' : ''} aria-label="${esc(label)}"`;
@@ -4930,6 +5015,8 @@ function save() {
         branch: 'Enter bank branch',
         upi: 'Enter UPI ID',
         signName: 'Leave empty to use the business name',
+        taxName: 'For example Mandi fee',
+        billTitle: 'For example BILL, Cash memo or Bill of Supply',
         profileName: 'Enter a name for this set',
         terms: 'Enter one term or condition per line'
       };
@@ -4941,7 +5028,7 @@ function save() {
     };
     const renderRow = (profile, index) => {
       const cells = kind === 'seller'
-        ? `<td>${esc(profile.name)}</td><td>${esc(profile.gstin)}</td><td>${esc(profile.addr)}</td><td>${esc(profile.mobile)}</td><td>${esc(profile.email)}</td><td>${esc(profile.state)}</td><td>${profile.logo ? 'Set' : ''}</td><td>${profile.sig ? 'Set' : ''}</td>`
+        ? `<td>${esc(profile.name)}${profileTaxBadgeHTML(profile)}</td><td>${esc(profile.gstin)}${profile.gstin && profile.showGstin === false ? '<div class="item-sub">Hidden on invoices</div>' : ''}</td><td>${esc(profile.addr)}</td><td>${esc(profile.mobile)}</td><td>${esc(profile.email)}</td><td>${esc(profile.state)}</td><td>${profile.logo ? 'Set' : ''}</td><td>${profile.sig ? 'Set' : ''}</td>`
         : kind === 'bank'
           ? `<td>${esc(profile.bank)}</td><td>${esc(profile.acc)}</td><td>${esc(profile.ifsc)}</td><td>${esc(profile.branch)}</td><td>${esc(profile.upi)}</td><td>${profile.qrAmt ? 'Yes' : 'No'}</td>`
           : `<td>${esc(profile.profileName)}</td><td colspan="2">${profile.terms.map((term, termIndex) => `${termIndex + 1}. ${esc(term)}`).join('<br>')}</td>`;
@@ -4969,7 +5056,7 @@ function save() {
     return `
       <div class="customer-import-controls">
         <div class="customer-import-heading">
-          <div><strong>Import ${plural} from another CSV</strong><div class="form-text">${kind === 'terms' ? 'Easiest: download the template. It has one example set (not imported). Columns: Set name, Term. Write one term per row; rows with the same set name become one set.' : kind === 'seller' ? 'Easiest: download the template. It has the same fields as this form and one example row (not imported). Required: Business name, Address. Optional: GSTIN, Mobile, Email, Seller state, Name shown below signature. Add the logo and signature afterwards with Edit.' : 'Easiest: download the template. It has the same fields as this form and one example row (not imported). Required: Bank name. Optional: Account number, IFSC, Branch, UPI ID, Include invoice total in QR (yes/no).'}</div></div>
+          <div><strong>Import ${plural} from another CSV</strong><div class="form-text">${kind === 'terms' ? 'Easiest: download the template. It has one example set (not imported). Columns: Set name, Term. Write one term per row; rows with the same set name become one set.' : kind === 'seller' ? 'Easiest: download the template. It has the same fields as this form and one example row (not imported). Required: Business name, Address. Optional: GSTIN, Show GSTIN on invoices (yes/no), Tax type (gst, none or own), Tax name, Bill title, Mobile, Email, Seller state, Name shown below signature. Add the logo and signature afterwards with Edit.' : 'Easiest: download the template. It has the same fields as this form and one example row (not imported). Required: Bank name. Optional: Account number, IFSC, Branch, UPI ID, Include invoice total in QR (yes/no).'}</div></div>
           <button class="btn btn-sm btn-outline-secondary" type="button" data-profile-template="${kind}">Download CSV template</button>
         </div>
         <label class="upload-drop" for="profileCsvFile"><input type="file" class="upload-input" id="profileCsvFile" accept=".csv,text/csv" data-profile-import="${kind}" title="Choose a CSV file to import">${UPLOAD_ICON}<strong>Choose a CSV file</strong><span>or drop it here</span></label>
@@ -5096,8 +5183,8 @@ function save() {
   // Logo and signature are pictures, so they are added in the app after importing (Edit → Upload).
   function profileCsvTemplate(kind) {
     const rows = kind === 'seller' ? [
-      ['Business name', 'GSTIN', 'Address', 'Mobile', 'Email', 'Seller state', 'Name shown below signature'],
-      ['EXAMPLE - Sunrise Traders (this row is not imported)', '07ABCPE1234F1ZD', 'Shop 12, Market Road, New Delhi 110001', '9876543210', 'sunrise@example.com', 'Delhi', 'Rakesh Kumar']
+      ['Business name', 'GSTIN', 'Show GSTIN on invoices', 'Tax type', 'Tax name', 'Bill title', 'Address', 'Mobile', 'Email', 'Seller state', 'Name shown below signature'],
+      ['EXAMPLE - Sunrise Traders (this row is not imported)', '07ABCPE1234F1ZD', 'yes', 'gst', '', '', 'Shop 12, Market Road, New Delhi 110001', '9876543210', 'sunrise@example.com', 'Delhi', 'Rakesh Kumar']
     ] : kind === 'bank' ? [
       ['Bank name', 'Account number', 'IFSC', 'Branch', 'UPI ID', 'Include invoice total in QR'],
       ['EXAMPLE - State Bank of India (this row is not imported)', '12345678901', 'SBIN0001234', 'Karol Bagh, New Delhi', 'sunrisetraders@okaxis', 'yes']
@@ -5167,6 +5254,7 @@ function save() {
   function validateProfile(kind, profile, { forForm = false } = {}) {
     if (kind === 'seller') {
       if (!profile.name || !profile.addr) return 'Business name and address are required.';
+      if (taxModeOf(profile) === 'own' && !profile.taxName) return 'Enter the name of your tax or fee, for example Mandi fee.';
       if (forForm) { const problem = sellerDetailsProblem(profile); if (problem) return problem; }   // the same phone / email checks as every other form
       if (profile.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) return 'Enter a valid business email address.';
       if (profile.gstin && !GST_RE.test(profile.gstin.toUpperCase())) return 'Enter a valid GSTIN or leave it blank.';
@@ -5640,8 +5728,8 @@ Choose Cancel if this is the wrong folder.`)) return;
   // The template uses the names and order of the item list. Its example row is skipped when the file is imported.
   function itemCsvTemplate() {
     const rows = [
-      ['Item name', 'HSN/SAC', 'Purchase price', 'Retail price', 'Wholesale price', 'Stock', 'Unit', 'GST %', 'Active'],
-      ['EXAMPLE - Basmati Rice (this row is not imported)', '1006', '78', '95', '90', '50', 'Kg', '5', 'yes']
+      ['Item name', 'HSN/SAC', 'Purchase price', 'Retail price', 'Wholesale price', 'Stock', 'Unit', 'GST %', 'Fee %', 'Active'],
+      ['EXAMPLE - Basmati Rice (this row is not imported)', '1006', '78', '95', '90', '50', 'Kg', '5', '', 'yes']
     ];
     return `\uFEFF${rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\r\n')}\r\n`;
   }
@@ -5710,13 +5798,14 @@ Choose Cancel if this is the wrong folder.`)) return;
     const rate = Number(formData.get('rate'));
     const item = normalizeItem({
       name: formData.get('name'),
-      hsn: formData.get('hsn'),
+      hsn: formData.get('hsn') || '',
       rate,
       cost: formData.get('cost') || 0,
       stock: formData.get('stock'),
       wholesaleRate: formData.get('wholesaleRate'),
       unit: formData.get('unit'),
-      gst: formData.get('gst'),
+      gst: formData.has('gst') ? formData.get('gst') : 0,
+      fee: formData.get('fee'),
       history: [{ date: isoDate(new Date()), rate }]
     });
     const status = $('#itemImportStatus');
@@ -5724,6 +5813,12 @@ Choose Cancel if this is the wrong folder.`)) return;
     status.textContent = '';
     if (!itemCsvHandle) {
       showCsvHelp('items', 'Connect the CSV file before adding an item.');
+      return;
+    }
+    const feeText = String(formData.get('fee') || '').trim();
+    if (feeText && !(Number(feeText) >= 0 && Number(feeText) <= 100)) {
+      status.classList.add('error');
+      status.textContent = 'The fee % must be between 0 and 100.';
       return;
     }
     const validationError = itemValidationError(item, String(formData.get('rate') || ''));
@@ -5804,13 +5899,14 @@ Choose Cancel if this is the wrong folder.`)) return;
     }
     const item = normalizeItem({
       name: field('name'),
-      hsn: field('hsn'),
+      hsn: form.elements.namedItem('hsn') ? field('hsn') : (previous?.hsn || ''),
       rate: newRate,
       cost: field('cost') || 0,
       stock: field('stock'),
       wholesaleRate: field('wholesaleRate'),
       unit: field('unit'),
-      gst: field('gst'),
+      gst: form.elements.namedItem('gst') ? field('gst') : previous?.gst,
+      fee: form.elements.namedItem('fee') ? field('fee') : previous?.fee,
       active: previous?.active !== false,
       history
     });
@@ -5818,6 +5914,11 @@ Choose Cancel if this is the wrong folder.`)) return;
       $('#directoryDrawerError').textContent = message;
       $('#directoryDrawerError').hidden = false;
     };
+    const feeText = field('fee');
+    if (feeText && !(Number(feeText) >= 0 && Number(feeText) <= 100)) {
+      showDrawerError('The fee % must be between 0 and 100.');
+      return;
+    }
     const validationError = itemValidationError(item, rateValue);
     if (validationError) {
       showDrawerError(validationError);
@@ -5890,16 +5991,17 @@ function totalWords(t) {
 /* ---------- GST calculation ---------- */
 function calc() {
   const intra = Boolean(S.seller.state && S.meta.pos && S.seller.state === S.meta.pos);
+  const mode = taxModeOf(S.seller), incl = S.priceMode === 'incl' && mode === 'gst';
   const rows = S.items.map(i => {
-    const g = Math.max(0, +i.gst || 0), q = Math.max(0, +i.qty || 0), r = Math.max(0, +i.rate || 0);
+    const g = mode === 'none' ? 0 : Math.max(0, +i.gst || 0), q = Math.max(0, +i.qty || 0), r = Math.max(0, +i.rate || 0);
     const gross = r * q, wanted = Math.max(0, +i.disc || 0);
     const d = Math.min(wanted, gross);                 // a discount cannot be more than the line amount
     const capped = wanted > gross;
     const base = gross - d;
     let tx, tax, amt;
-    if (S.priceMode === 'incl') { amt = round2(base); tx = round2(base / (1 + g / 100)); tax = round2(amt - tx); }
+    if (incl) { amt = round2(base); tx = round2(base / (1 + g / 100)); tax = round2(amt - tx); }
     else { tx = round2(base); tax = round2(tx * g / 100); amt = round2(tx + tax); }
-    const unit = S.priceMode === 'incl' ? r / (1 + g / 100) : r;
+    const unit = incl ? r / (1 + g / 100) : r;
     const filled = Boolean(String(i.name || '').trim() || String(i.hsn || '').trim() || +i.rate || +i.disc);   // a quantity alone (the default 1) does not make a row count
     return { ...i, g, q, unit, tx, tax, amt, filled, capped };
   });
@@ -5956,7 +6058,7 @@ function calc() {
     sum = result.gross;
   }
   const total = S.round ? Math.round(sum) : round2(sum + finalAdjust);
-  return { intra, rows, groups, taxable, sum, total, roundoff: round2(total - sum), beforeDiscount, discount: discountAmount, discountPercent: beforeDiscount > 0 ? Math.round(discountAmount / beforeDiscount * 1e6) / 1e4 : 0, discountCapped: disc.capped, billDiscount: round2(grossBefore - sum) };
+  return { mode, intra, rows, groups, taxable, sum, total, roundoff: round2(total - sum), beforeDiscount, discount: discountAmount, discountPercent: beforeDiscount > 0 ? Math.round(discountAmount / beforeDiscount * 1e6) / 1e4 : 0, discountCapped: disc.capped, billDiscount: round2(grossBefore - sum) };
 }
 
 /* ---------- invoice markup ---------- */
@@ -6009,34 +6111,48 @@ function sheetHTML(label) {
     : `<button class="eb no-print btn btn-sm btn-dark e ${spacing}" data-edit="${k}">Edit</button>`;
   const row = (l, v) => `<div>${l}</div><div>${v}</div>`;
   const dateRow = (l, v, key) => `<div>${l}</div><div class="inv-date-cell"><input type="date" class="inv-date-input no-print" value="${v || ''}" data-meta="${key}" ${key === 'due' || key === 'valid' ? `min="${esc(m.date || '')}"` : ''} aria-label="${l}" title="Select ${l.toLowerCase()}"><span class="inv-date-text">${dt(v)}</span></div>`;
-  const taxLabel = C.intra ? 'CGST+SGST' : 'IGST';
+  const taxMode = C.mode || 'gst', nonGst = taxMode !== 'gst', feeName = taxNameOf(s);
+  const registeredBill = taxMode === 'none' && Boolean(s.gstin);   // the bill of supply of a GST-registered seller: it shows HSN/SAC and the buyer's GSTIN (CGST Rule 49)
+  const showHsn = taxMode === 'gst' || registeredBill;
+  const missingHsn = registeredBill ? C.rows.map((r, i) => (r.filled && !String(r.hsn || '').trim() ? i + 1 : 0)).filter(Boolean) : [];
+  const taxLabel = taxMode === 'own' ? feeName : C.intra ? 'CGST+SGST' : 'IGST';
+  const cs1 = taxMode === 'none' ? (registeredBill ? 5 : 4) : taxMode === 'own' ? 5 : 6, cs2 = taxMode === 'none' ? 1 : 2;   // the printed totals span the columns that are shown
+  const taxableLabel = taxMode === 'own' ? L('Amount') : L('Taxable Amount'), showTaxable = taxMode !== 'none';
 
   let taxRows = '';
   let printTaxRows = '';
   Object.keys(C.groups).sort((a, b) => a - b).forEach(g => {
     const t = C.groups[g].tax;
+    if (taxMode === 'none') return;
+    if (taxMode === 'own') {   // your own fee: one line for each rate, no CGST / SGST split
+      if (!(+g > 0)) return;
+      const label = `${esc(feeName)} ${g}%`;
+      taxRows += row(label, rs(t));
+      printTaxRows += `<tr><td colspan="${cs1}">${label}</td><td colspan="${cs2}">${rs(t)}</td></tr>`;
+      return;
+    }
     if (C.intra) {
       const h = round2(t / 2);
       const label = `GST ${g}% (CGST ${g / 2}% + SGST ${g / 2}%)`;
       const value = `${rs(t)} (${rs(h)} + ${rs(round2(t - h))})`;
       taxRows += `<div>${label}</div><div>${value}</div>`;
-      printTaxRows += `<tr><td colspan="6">${label}</td><td colspan="2">${value}</td></tr>`;
+      printTaxRows += `<tr><td colspan="${cs1}">${label}</td><td colspan="${cs2}">${value}</td></tr>`;
     }
     else {
       const label = `IGST ${g}%`;
       const value = rs(t);
       taxRows += row(label, value);
-      printTaxRows += `<tr><td colspan="6">${label}</td><td colspan="2">${value}</td></tr>`;
+      printTaxRows += `<tr><td colspan="${cs1}">${label}</td><td colspan="${cs2}">${value}</td></tr>`;
     }
   });
   const roundRow = S.round || C.roundoff ? row(L('Round off'), (C.roundoff < 0 ? '-' : '') + rs(Math.abs(C.roundoff))) : '';
   const printRoundRow = S.round || C.roundoff
-    ? `<tr><td colspan="6">${L('Round off')}</td><td colspan="2">${(C.roundoff < 0 ? '-' : '') + rs(Math.abs(C.roundoff))}</td></tr>`
+    ? `<tr><td colspan="${cs1}">${L('Round off')}</td><td colspan="${cs2}">${(C.roundoff < 0 ? '-' : '') + rs(Math.abs(C.roundoff))}</td></tr>`
     : '';
-  const discountLabel = S.discount?.type === 'amount' ? L('Discount (before GST)') : `${L('Discount')} (${+C.discountPercent.toFixed(2)}%)`;
+  const discountLabel = S.discount?.type === 'amount' && !nonGst ? L('Discount (before GST)') : `${L('Discount')} (${+C.discountPercent.toFixed(2)}%)`;
   const discountRows = C.discount ? row(L('Amount before discount'), rs(C.beforeDiscount)) + row(discountLabel, '- ' + rs(C.discount)) : '';
   const printDiscountRows = C.discount
-    ? `<tr><td colspan="6">${L('Amount before discount')}</td><td colspan="2">${rs(C.beforeDiscount)}</td></tr><tr><td colspan="6">${discountLabel}</td><td colspan="2">- ${rs(C.discount)}</td></tr>`
+    ? `<tr><td colspan="${cs1}">${L('Amount before discount')}</td><td colspan="${cs2}">${rs(C.beforeDiscount)}</td></tr><tr><td colspan="${cs1}">${discountLabel}</td><td colspan="${cs2}">- ${rs(C.discount)}</td></tr>`
     : '';
   const payInfo = currentInvoicePayment();
   const partPaid = payInfo && payInfo.state === 'part';
@@ -6054,9 +6170,9 @@ function sheetHTML(label) {
     if (payInfo && payInfo.state === 'paid') { const cash = money2(payInfo.paid - savedCredit); if (cash > 0) settleRows.push([L('Amount paid'), rs(cash), false]); }
     else settleRows.push([L('Amount to pay'), rs(Math.max(0, money2(C.total - creditUsed))), true]);
   }
-  const printPaidRows = settleRows.map(([l, v, main]) => `<tr class="${main ? 'due-row' : 'paid-row'}"><td colspan="6">${main ? `<b>${l}</b>` : l}</td><td colspan="2">${main ? `<b>${v}</b>` : v}</td></tr>`).join('');
+  const printPaidRows = settleRows.map(([l, v, main]) => `<tr class="${main ? 'due-row' : 'paid-row'}"><td colspan="${cs1}">${main ? `<b>${l}</b>` : l}</td><td colspan="${cs2}">${main ? `<b>${v}</b>` : v}</td></tr>`).join('');
   const amountToCollect = payInfo && !payInfo.legacy ? payInfo.due : money2(Math.max(0, C.total - creditUsed));
-  const printTotals = `${printDiscountRows}<tr><td colspan="6">${L('Taxable Amount')}</td><td colspan="2">${hasItems ? rs(C.taxable) : ''}</td></tr>${printTaxRows}${printRoundRow}<tr><td colspan="6">${L('Total')}</td><td colspan="2"><b>${hasItems ? rs(C.total) : ''}</b></td></tr>${printPaidRows}`;
+  const printTotals = `${printDiscountRows}${showTaxable ? `<tr><td colspan="${cs1}">${taxableLabel}</td><td colspan="${cs2}">${hasItems ? rs(C.taxable) : ''}</td></tr>` : ''}${printTaxRows}${printRoundRow}<tr><td colspan="${cs1}">${L('Total')}</td><td colspan="${cs2}"><b>${hasItems ? rs(C.total) : ''}</b></td></tr>${printPaidRows}`;
   const items = C.rows.map((r, i) => `<tr>
     <td class="c">${i + 1}</td><td ><b>${esc(r.name)}</b></td><td class="c">${esc(r.hsn)}</td>
     <td class="n">${rs(r.unit)}</td><td class="c">${r.q}</td><td class="n">${rs(r.tx)}</td>
@@ -6070,32 +6186,39 @@ function sheetHTML(label) {
   }
   const terms = S.terms.list.filter(term => term.trim()).map((term, i) => `${i + 1}. ${esc(term)}`).join('<br>');
   const ship = c.shipSame ? c.billing : c.shipping;
+  const showCustGstin = Boolean(c.gstin) && !c.hideGstin && showHsn;   // the buyer's GSTIN goes with the HSN: GST invoices and a registered seller's bill of supply   // the invoice's own choice: untick "Show GSTIN" beside the price list
   const shipContact = c.shipSame
-    ? `${c.phone ? `<br><b>${L('Phone:')}</b> ` + esc(c.phone) : ''}${c.email ? `<br><b>${L('Email:')}</b> ` + esc(c.email) : ''}${c.gstin ? '<br><b>GSTIN:</b> ' + esc(c.gstin) : ''}`
+    ? `${c.phone ? `<br><b>${L('Phone:')}</b> ` + esc(c.phone) : ''}${c.email ? `<br><b>${L('Email:')}</b> ` + esc(c.email) : ''}${showCustGstin ? '<br><b>GSTIN:</b> ' + esc(c.gstin) : ''}`
     : `${c.shippingPhone ? `<br><b>${L('Ph:')}</b> ` + esc(c.shippingPhone) : ''}${c.shippingEmail ? `<br><b>${L('Email:')}</b> ` + esc(c.shippingEmail) : ''}`;
 
   const st = invoiceStyle();
   const smallPaper = document.body.classList.contains('printing') && ['a5', 'a4half'].includes(invoicePaper());   // smaller pages use the compact layout
-  const sheetClasses = ['sheet', `tpl-${st.template}`, st.compact || smallPaper ? 'is-compact' : '', st.showLogo ? '' : 'no-logo', st.accent.toLowerCase() === '#000000' ? '' : 'accented', st.fontSize !== 'md' ? `fs-${st.fontSize}` : '', st.logoPosition === 'left' ? 'logo-left' : '', ...['meta', 'ship', 'tax', 'bottom', 'wm'].filter(k => mobileOpen.has(k)).map(k => 'mo-' + k)].filter(Boolean).join(' ');
+  const sheetClasses = ['sheet', `tpl-${st.template}`, st.compact || smallPaper ? 'is-compact' : '', nonGst ? `tax-${taxMode}` : '', registeredBill ? 'with-hsn' : '', st.showLogo ? '' : 'no-logo', st.accent.toLowerCase() === '#000000' ? '' : 'accented', st.fontSize !== 'md' ? `fs-${st.fontSize}` : '', st.logoPosition === 'left' ? 'logo-left' : '', ...['meta', 'ship', 'tax', 'bottom', 'wm'].filter(k => mobileOpen.has(k)).map(k => 'mo-' + k)].filter(Boolean).join(' ');
 
   /* ---- Shared pieces: every template shows the same content; a template only arranges these differently. ---- */
   const mToggle = (key, text) => `<button type="button" class="m-toggle no-print" data-mtoggle="${key}" aria-expanded="${mobileOpen.has(key)}">${text} <span class="m-chev" aria-hidden="true">▾</span></button>`;
-  const sellerInfo = `<div class="m-seller"><b class="comp-name">${esc(s.name)}</b>${mToggle('meta', 'Invoice details')}<span class="m-more"><br><b>GSTIN:</b> ${esc(s.gstin)}<br><b>${L('Address:')}</b> <span class="address-text">${ml(s.addr)}</span><br><b>${L('Mobile:')}</b> ${esc(s.mobile)}<br><b>${L('Email:')}</b> ${esc(s.email)}</span></div>`;
-  const sellerElegant = `<div class="le-seller m-seller"><b class="comp-name">${esc(s.name)}</b>${mToggle('meta', 'Invoice details')}<span class="m-more"><div class="le-contact">${[s.addr ? `<span class="address-text">${ml(s.addr)}</span>` : '', s.mobile ? `${L('Mobile:')} ${esc(s.mobile)}` : '', s.email ? `${L('Email:')} ${esc(s.email)}` : ''].filter(Boolean).join('<span class="le-dot">•</span>')}</div>${s.gstin ? `<div class="le-gstin">GSTIN: ${esc(s.gstin)}</div>` : ''}</span></div>`;
+  const sellerInfo = `<div class="m-seller"><b class="comp-name">${esc(s.name)}</b>${mToggle('meta', 'Invoice details')}<span class="m-more">${taxMode === 'gst' ? (s.showGstin === false ? '' : `<br><b>GSTIN:</b> ${esc(s.gstin)}`) : sellerGstinShown(s) ? `<br><b>GSTIN:</b> ${esc(s.gstin)}` : ''}<br><b>${L('Address:')}</b> <span class="address-text">${ml(s.addr)}</span><br><b>${L('Mobile:')}</b> ${esc(s.mobile)}<br><b>${L('Email:')}</b> ${esc(s.email)}</span></div>`;
+  const sellerElegant = `<div class="le-seller m-seller"><b class="comp-name">${esc(s.name)}</b>${mToggle('meta', 'Invoice details')}<span class="m-more"><div class="le-contact">${[s.addr ? `<span class="address-text">${ml(s.addr)}</span>` : '', s.mobile ? `${L('Mobile:')} ${esc(s.mobile)}` : '', s.email ? `${L('Email:')} ${esc(s.email)}` : ''].filter(Boolean).join('<span class="le-dot">•</span>')}</div>${sellerGstinShown(s) ? `<div class="le-gstin">GSTIN: ${esc(s.gstin)}</div>` : ''}</span></div>`;
   const logoDiv = !st.showLogo ? '' : `<div class="logo">${imageSrc(s.logo) ? `<img src="${esc(imageSrc(s.logo))}" alt="Logo">` : ''}</div>`;
   const dateInput = (l, v, key) => `<input type="date" class="inv-date-input no-print" value="${v || ''}" data-meta="${key}" ${key === 'due' || key === 'valid' ? `min="${esc(m.date || '')}"` : ''} aria-label="${l}" title="Select ${l.toLowerCase()}"><span class="inv-date-text">${dt(v)}</span>`;
   const quote = isQuotation();
   const creditNote = S.docType === 'creditnote' ? (S.creditNote || {}) : null;
-  const docTitle = creditNote ? L('CREDIT NOTE') : quote ? L('QUOTATION') : L('TAX INVOICE');
+  const docTitle = creditNote ? L('CREDIT NOTE') : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE');
   if (quote) label = '';
   const numberText = archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no);   // a draft has no number yet
-  const metaItems = creditNote
+  const metaItemsAll = creditNote
     ? [[L('Credit Note No'), numberText, false], [L('Credit Note Date'), esc(dt(m.date)), false], [L('Against Invoice'), `${esc(creditNote.against || '')}${creditNote.againstDate ? ` <span class="cn-against-date">(${esc(dt(creditNote.againstDate))})</span>` : ''}`, false], [L('Place of Supply'), stName(m.pos), false], [L('Reason'), `${esc(L(creditNote.reasonText || ''))}${creditNote.note ? ` – ${esc(creditNote.note)}` : ''}`, false]]
     : quote
     ? [[L('Quotation No'), numberText, false], [L('Quotation Date'), dateInput('Quotation Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Valid Until'), dateInput('Valid Until', m.valid, 'valid'), true]]
-    : [[L('Invoice No'), numberText, false], [L('Invoice Date'), dateInput('Invoice Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Due Date'), dateInput('Due Date', m.due, 'due'), true]];
+    : [[L(nonGst ? 'Bill No' : 'Invoice No'), numberText, false], [L(nonGst ? 'Bill Date' : 'Invoice Date'), dateInput(nonGst ? 'Bill Date' : 'Invoice Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Due Date'), dateInput('Due Date', m.due, 'due'), true]];
+  const metaItems = nonGst ? metaItemsAll.filter(([l]) => l !== L('Place of Supply')) : metaItemsAll;   // a plain bill has no place of supply
   const metaRows = metaItems.map(([l, v, isDate]) => isDate ? `<div>${l}</div><div class="inv-date-cell">${v}</div>` : `<div>${l}</div><div>${v}</div>`).join('');
   const metaChips = metaItems.map(([l, v, isDate]) => `<div class="meta-chip"><span class="meta-chip-label">${l}</span><span class="meta-chip-value ${isDate ? 'inv-date-cell' : ''}">${v}</span></div>`).join('');
+  const canToggleGstin = Boolean(c.gstin) && showHsn && !(archivePreviewInvoice && !archivePreviewEditing);
+  const gstinToggle = canToggleGstin
+    ? `<label class="gstin-show-toggle no-print" title="Untick to leave this customer's GSTIN off this invoice (print, PDF and share)"><input type="checkbox" class="form-check-input" data-showgstin="1" ${c.hideGstin ? '' : 'checked'}> Show GSTIN</label>`
+    : '';
+  const gstinHiddenNote = canToggleGstin && c.hideGstin ? '<div class="gstin-hidden-note no-print">' + (taxMode === 'gst' ? 'GSTIN is hidden on this invoice. A registered buyer needs it on the bill to claim GST credit.' : 'GSTIN is hidden on this bill. A bill of supply to a registered buyer should show their GSTIN.') + '</div>' : '';
   const custInner = `    <div class="cust-header"><b class="cust-section-title cust-heading">${L('Customer Details:')}</b>
       <div class="cust-picker-wrap no-print">
         <input type="text" class="cust-search-input" placeholder="Search or select customer…" value="${esc(c.name)}" data-custpick="1" autocomplete="off">
@@ -6118,8 +6241,8 @@ function sheetHTML(label) {
       </div>
       <span class="cust-name-print">${esc(c.name)}</span>
       <b class="cust-section-title cust-address-label">${L('Address:')}</b>
-      <span class="cust-address cust-address-value fw-light"><span class="address-text">${ml(c.billing)}</span>${c.phone ? `<br><b>${L('Phone:')}</b> ` + esc(c.phone) : ''}${c.email ? `<br><b>${L('Email:')}</b> ` + esc(c.email) : ''}${c.gstin ? '<br><b>GSTIN:</b> ' + esc(c.gstin) : ''}</span>
-    <div class="price-list-corner no-print">${quote ? '' : mToggle('ship', 'Shipping address')}<select class="form-select form-select-sm price-list-select no-print" data-pricelist="1" aria-label="Price list for this invoice" title="Price list: decides which rate is used when you pick items">${PRICE_LISTS.map(([value, label]) => `<option value="${value}" ${value === normalizePriceList(c.priceList) ? 'selected' : ''}>${label}</option>`).join('')}</select></div>`;
+      <span class="cust-address cust-address-value fw-light"><span class="address-text">${ml(c.billing)}</span>${c.phone ? `<br><b>${L('Phone:')}</b> ` + esc(c.phone) : ''}${c.email ? `<br><b>${L('Email:')}</b> ` + esc(c.email) : ''}${showCustGstin ? '<br><b>GSTIN:</b> ' + esc(c.gstin) : ''}</span>
+    <div class="price-list-corner no-print">${quote ? '' : mToggle('ship', 'Shipping address')}${gstinToggle}<select class="form-select form-select-sm price-list-select no-print" data-pricelist="1" aria-label="Price list for this invoice" title="Price list: decides which rate is used when you pick items">${PRICE_LISTS.map(([value, label]) => `<option value="${value}" ${value === normalizePriceList(c.priceList) ? 'selected' : ''}>${label}</option>`).join('')}</select>${gstinHiddenNote}</div>`;
   // "Shipping address:" with a dropdown beside it: same as billing (the default), a saved address, or another address.
   const shipOptions = customerShipOptions(c);
   const canPickShip = Boolean(String(c.name || '').trim()) && !(archivePreviewInvoice && !archivePreviewEditing);
@@ -6277,22 +6400,22 @@ function sheetHTML(label) {
     const rcItems = filled.map(({ r, line }) => `<div class="rc-item">
       <div class="rc-item-name">${esc(r.name)}</div>
       ${rcLine(`${esc(String(r.q))}${line.unit ? ' ' + esc(line.unit) : ''} × ${rs(r.unit)}`, rs(r.amt))}
-      <div class="rc-item-sub">${r.hsn ? 'HSN ' + esc(r.hsn) + ' · ' : ''}${taxLabel} ${r.g}% = ${rs(r.tax)}</div>
+      ${taxMode === 'none' ? (registeredBill && r.hsn ? `<div class="rc-item-sub">HSN ${esc(r.hsn)}</div>` : '') : taxMode === 'own' && !(r.g > 0) ? '' : `<div class="rc-item-sub">${!nonGst && r.hsn ? 'HSN ' + esc(r.hsn) + ' · ' : ''}${taxLabel} ${r.g}% = ${rs(r.tax)}</div>`}
     </div>`).join('') || '<div class="rc-empty">No items</div>';
-    const rcTax = Object.keys(C.groups).sort((a, b) => a - b).map(g => rcLine(`${taxLabel} ${g}%`, rs(C.groups[g].tax))).join('');
-    const rcCustomer = c.name ? `<div class="rc-block"><b>${esc(c.name)}</b>${c.phone ? '<br>' + L('Phone:') + ' ' + esc(c.phone) : ''}${c.gstin ? '<br>GSTIN: ' + esc(c.gstin) : ''}</div>` : '';
+    const rcTax = taxMode === 'none' ? '' : Object.keys(C.groups).sort((a, b) => a - b).filter(g => taxMode !== 'own' || +g > 0).map(g => rcLine(`${taxLabel} ${g}%`, rs(C.groups[g].tax))).join('');
+    const rcCustomer = c.name ? `<div class="rc-block"><b>${esc(c.name)}</b>${c.phone ? '<br>' + L('Phone:') + ' ' + esc(c.phone) : ''}${showCustGstin ? '<br>GSTIN: ' + esc(c.gstin) : ''}</div>` : '';
     return `<section class="sheet receipt receipt-${paperKey === 'thermal58' ? '58' : '80'}">
       ${watermark ? `<div class="inv-watermark ${watermark.cls}" aria-hidden="true">${watermark.text}</div>` : ''}
       <div class="rc-center rc-seller"><b class="rc-name">${esc(s.name)}</b>
-        ${s.addr ? `<div>${ml(s.addr)}</div>` : ''}${s.mobile ? `<div>${L('Mobile:')} ${esc(s.mobile)}</div>` : ''}${s.gstin ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div>
-      <div class="rc-center rc-title">${S.docType === 'creditnote' ? L('CREDIT NOTE') : quote ? L('QUOTATION') : L('TAX INVOICE')}</div>
-      <div class="rc-block">${S.docType === 'creditnote' ? rcLine(L('Against Invoice'), esc(S.creditNote?.against || '')) : ''}${rcLine(S.docType === 'creditnote' ? L('Credit Note No') : quote ? L('Quotation No') : L('Invoice No'), archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no))}${rcLine(L('Date'), esc(dt(m.date)))}${m.pos ? rcLine(L('Place of Supply'), esc(stName(m.pos))) : ''}</div>
+        ${s.addr ? `<div>${ml(s.addr)}</div>` : ''}${s.mobile ? `<div>${L('Mobile:')} ${esc(s.mobile)}</div>` : ''}${sellerGstinShown(s) ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div>
+      <div class="rc-center rc-title">${S.docType === 'creditnote' ? L('CREDIT NOTE') : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE')}</div>
+      <div class="rc-block">${S.docType === 'creditnote' ? rcLine(L('Against Invoice'), esc(S.creditNote?.against || '')) : ''}${rcLine(S.docType === 'creditnote' ? L('Credit Note No') : quote ? L('Quotation No') : L(nonGst ? 'Bill No' : 'Invoice No'), archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no))}${rcLine(L('Date'), esc(dt(m.date)))}${m.pos && !nonGst ? rcLine(L('Place of Supply'), esc(stName(m.pos))) : ''}</div>
       ${rcCustomer}
       <div class="rc-rule"></div>
       ${rcItems}
       <div class="rc-rule"></div>
       ${C.discount ? rcLine(L('Amount before discount'), rs(C.beforeDiscount)) + rcLine(discountLabel, '- ' + rs(C.discount)) : ''}
-      ${rcLine(L('Taxable Amount'), hasItems ? rs(C.taxable) : '')}
+      ${showTaxable ? rcLine(taxableLabel, hasItems ? rs(C.taxable) : '') : ''}
       ${rcTax}
       ${S.round || C.roundoff ? rcLine(L('Round off'), (C.roundoff < 0 ? '-' : '') + rs(Math.abs(C.roundoff))) : ''}
       <div class="rc-rule rc-rule-strong"></div>
@@ -6305,11 +6428,12 @@ function sheetHTML(label) {
     </section>`;
   }
 
-  return `<section class="${sheetClasses}" style="${accentVars(st.accent)}">
+  const feeCss = text => "'" + String(text).replace(/[^\p{L}\p{N} %.\-]/gu, '') + "'";   // the fee's name as a CSS string for the phone and tablet card labels
+  return `<section class="${sheetClasses}" style="${accentVars(st.accent)}${taxMode === 'own' ? `;--lbl-gst:${feeCss(feeName + ' %')};--lbl-tax:${feeCss(feeName)}` : ''}">
   ${watermark ? `<div class="inv-watermark ${watermark.cls}" aria-hidden="true">${watermark.text}</div>` : ''}
   ${topHTML}
   <div class="sec items-section">
-  <table class="items"><thead style="background: #e3e3e385;"><tr><th>#</th><th class="text-start">${L('Item')}</th><th class="text-start">${L('HSN/SAC')}</th><th class="text-start">${L('Rate')}</th><th class="no-print text-start">Qty</th><th class="print-only-th">${L('Qty')}</th><th class="text-start">${L('Value')}</th><th class="no-print text-start">GST %</th><th class="text-start">${L('Tax Amount')}</th><th class="text-end">${L('Total Amount')}</th><th class="no-print">Delete</th></tr></thead>
+  <table class="items"><thead style="background: #e3e3e385;"><tr><th>#</th><th class="text-start">${L('Item')}</th><th class="text-start">${L('HSN/SAC')}</th><th class="text-start">${L('Rate')}</th><th class="no-print text-start">Qty</th><th class="print-only-th">${L('Qty')}</th><th class="text-start">${L('Value')}</th><th class="no-print text-start">${taxMode === 'own' ? esc(feeName) + ' %' : 'GST %'}</th><th class="text-start">${taxMode === 'own' ? esc(feeName) : L('Tax Amount')}</th><th class="text-end">${taxMode === 'none' ? L('Amount') : L('Total Amount')}</th><th class="no-print">Delete</th></tr></thead>
   <tbody>${C.rows.map((r, i) => {
     const quantityUnit = QUANTITY_UNITS.includes(S.items[i].unit) ? S.items[i].unit : 'Nos';
     const quantityMenuOpen = openQuantityMenuRow === i;
@@ -6336,7 +6460,7 @@ ${S.items[i].custom ? `      <div class="item-picker-wrap no-print is-custom">
           </div>
           ${availableItems.map((di, j) => di.active === false ? '' : `<div class="item-dd-opt" data-itemidx="${j}" data-itemrow="${i}">
             <span class="item-dd-name">${esc(di.name)}</span>
-            <span class="item-dd-info">HSN ${esc(di.hsn)} · ₹${fmt(itemRateFor(di, S.customer?.priceList))}</span>
+            <span class="item-dd-info">${showHsn ? `HSN ${esc(di.hsn)} · ` : ''}₹${fmt(itemRateFor(di, S.customer?.priceList))}</span>
           </div>`).join('')}
         </div>
       </div>
@@ -6378,7 +6502,7 @@ ${S.items[i].custom ? `      <div class="item-picker-wrap no-print is-custom">
       <span class="inline-money-field no-print"><span aria-hidden="true">₹</span><input class="inline-item-field inline-value" type="number" min="0" step="any" placeholder="Auto" value="${r.filled ? r.tx.toFixed(2) : ''}" data-ivalue="${i}" ${isCustomRow(i) ? '' : 'readonly tabindex="-1"'} title="${isCustomRow(i) ? 'Type the taxable value, or fill the rate and quantity' : 'Calculated from rate and quantity'}" aria-label="Taxable value for item ${i + 1}"></span>
       <span class="print-only-text">${r.filled ? rs(r.tx) : ''}</span>
     </td>
-    <td class="c no-print text-start "><select class="inline-gst" data-igst="${i}" ${isCustomRow(i) ? '' : 'disabled title="Fetched from Item Details"'}><option value="" disabled ${S.items[i].gst === '' ? 'selected' : ''}>GST</option>${gstOptionsFor(S.items[i].gst).map(g => `<option value="${g}" ${S.items[i].gst !== '' && g == r.g ? 'selected' : ''}>${gstLabel(g)}</option>`).join('')}</select></td>
+    <td class="c no-print text-start ">${taxMode === 'own' ? `<input class="inline-item-field inline-fee" type="number" min="0" max="100" step="any" data-igst="${i}" value="${S.items[i].gst === '' ? '' : r.g}" placeholder="%" ${isCustomRow(i) ? '' : 'readonly tabindex="-1" title="Fetched from Item Details"'} aria-label="${esc(feeName)} % for item ${i + 1}">` : `<select class="inline-gst" data-igst="${i}" ${isCustomRow(i) ? '' : 'disabled title="Fetched from Item Details"'}><option value="" disabled ${S.items[i].gst === '' ? 'selected' : ''}>GST</option>${gstOptionsFor(S.items[i].gst).map(g => `<option value="${g}" ${S.items[i].gst !== '' && g == r.g ? 'selected' : ''}>${gstLabel(g)}</option>`).join('')}</select>`}</td>
     <td class="n text-start ${taxFitsOneLine ? 'currency-one-line' : ''}">${r.filled ? `${rs(r.tax)}<br><b class="tax-label">(${taxLabel} ${r.g}%)</b>` : ''}</td>
     <td class="n ${totalFitsOneLine ? 'currency-one-line' : ''}">${r.filled ? rs(r.amt) : ''}</td>
     <td class="c no-print"><button class="inline-del" data-idel="${i}" title="Delete">✕</button></td>
@@ -6387,6 +6511,7 @@ ${S.items[i].custom ? `      <div class="item-picker-wrap no-print is-custom">
   </table>
   ${C.rows.some(r => r.capped) ? `<div class="no-print discount-warning" role="alert">${C.rows.map((r, i) => r.capped ? i + 1 : 0).filter(Boolean).map(n => `Discount on item ${n} is more than its amount, so it was limited to the amount.`).join(' ')}</div>` : ''}
   ${C.discountCapped ? '<div class="no-print discount-warning" role="alert">The invoice discount is more than the amount, so it was limited to the amount.</div>' : ''}
+  ${missingHsn.length ? `<div class="no-print discount-warning" role="alert">HSN/SAC is missing on item${missingHsn.length === 1 ? '' : 's'} ${missingHsn.join(', ')}. A bill of supply from a GST-registered seller should show it. Add it in Item Details.</div>` : ''}
   <div class="no-print items-footer"><button class="inline-add-row" data-addrow="1">Add Row <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
             <path fill-rule="evenodd"
               d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
@@ -6394,14 +6519,14 @@ ${S.items[i].custom ? `      <div class="item-picker-wrap no-print is-custom">
           </svg></button>${mToggle('wm', `<span>Watermark</span> <b class="wm-state is-${S.watermark || 'none'}">${INVOICE_WATERMARKS[S.watermark]?.label || 'None'}</b>`)}<div class="wm-picker" role="group" aria-label="Invoice watermark" title="Stamp across the invoice. Click the selected one again to remove it."><span class="inline-discount-title">Watermark</span><span class="disc-seg wm-seg">${Object.entries(INVOICE_WATERMARKS).filter(([key]) => key !== 'draft').map(([key, w]) => `<button type="button" class="disc-seg-btn ${S.watermark === key ? 'is-active' : ''}" data-wm="${key}" aria-pressed="${S.watermark === key}">${w.label}</button>`).join('')}</span>${payModePickerHTML()}${isQuotation() ? '' : `<div class="wm-note">${S.watermark === 'paid' ? 'The full amount is saved as received.' : S.watermark === 'notpaid' ? 'Nothing is received now. Record the payment later from View All Invoices.' : S.watermark === 'partpaid' ? 'Enter what the customer paid now.' : 'No stamp. Choose one, or leave it empty.'}</div>`}</div><div class="inline-footer-right"><div class="inline-discount" role="group" aria-label="Invoice discount"><span class="inline-discount-title">Discount</span><span class="disc-input-wrap"><input type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(S.discount?.value ?? '')}" data-disc="value" aria-label="Invoice discount">${String(S.discount?.value ?? '') !== '' ? '<button type="button" class="disc-clear" data-disc-clear title="Clear discount" aria-label="Clear discount">✕</button>' : ''}</span><span class="disc-seg" role="group" aria-label="Discount type"><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? '' : 'is-active'}" data-disc-type="percent" aria-pressed="${S.discount?.type === 'amount' ? 'false' : 'true'}" aria-label="Discount in percent">%</button><button type="button" class="disc-seg-btn ${S.discount?.type === 'amount' ? 'is-active' : ''}" data-disc-type="amount" aria-pressed="${S.discount?.type === 'amount' ? 'true' : 'false'}" aria-label="Discount in rupees">₹</button></span>${C.discount ? `<span class="disc-result ${C.discountCapped ? 'is-capped' : ''}">= ${S.discount?.type !== 'amount' ? `−${rs(C.discount)}` : S.discount?.basis === 'final' ? `−${rs(C.discount)} before GST` : `${+C.discountPercent.toFixed(2)}%`}</span>` : ''}</div><div class="inline-roundoff"><input type="checkbox" id="inlineRo" class="setting-checkbox me-1" ${S.round ? 'checked' : ''}><label for="inlineRo" title="New invoices start with whatever you last chose here">Round off total</label></div></div>${creditPanelHTML()}${partPayPanelHTML()}</div>
   </div>
 
-  <div class="blk tot no-print">${mToggle('tax', 'Tax breakdown')}<div class="m-tax-rows">${discountRows}${row(L('Taxable Amount'), hasItems ? rs(C.taxable) : '')}${taxRows}${roundRow}</div><div class="m-tot-label">${L('Total')}</div><div class="big">${hasItems ? rs(C.total) : ''}</div>${settleRows.length ? `<div class="m-tax-rows tot-paid-rows">${settleRows.map(([l, v, main]) => row(main ? `<b>${l}</b>` : l, main ? `<b>${v}</b>` : v)).join('')}</div><div class="m-paid-line">${settleRows.map(([l, v, main]) => main ? `<b>${l} ${v}</b>` : `${l} ${v}`).join(' · ')}</div>` : ''}${hasItems ? `<div class="m-words no-print">${L('Total amount (in words):')} <b>${totalWords(C.total)}</b></div>` : ''}</div>
+  <div class="blk tot no-print">${mToggle('tax', 'Tax breakdown')}<div class="m-tax-rows">${discountRows}${showTaxable ? row(taxableLabel, hasItems ? rs(C.taxable) : '') : ''}${taxRows}${roundRow}</div><div class="m-tot-label">${L('Total')}</div><div class="big">${hasItems ? rs(C.total) : ''}</div>${settleRows.length ? `<div class="m-tax-rows tot-paid-rows">${settleRows.map(([l, v, main]) => row(main ? `<b>${l}</b>` : l, main ? `<b>${v}</b>` : v)).join('')}</div><div class="m-paid-line">${settleRows.map(([l, v, main]) => main ? `<b>${l} ${v}</b>` : `${l} ${v}`).join(' · ')}</div>` : ''}${hasItems ? `<div class="m-words no-print">${L('Total amount (in words):')} <b>${totalWords(C.total)}</b></div>` : ''}</div>
   <div class="invoice-summary">
   <table class="invoice-totals print-only-totals"><tbody>${printTotals}</tbody></table>
   ${hasItems ? `<div class="blk words text-end inword"><span class="fw-light me-2">${L('Total amount (in words):')} </span>${totalWords(C.total)}</div>` : ''}
 
   ${mToggle('bottom', 'Bank, signature &amp; terms')}<div class="m-bottom">${bottomHTML}</div>
   </div>
-  <div class="foot">${L('Page')} 1 / 1 &nbsp; ${quote ? L('This is a quotation, not a tax invoice.') : L('This is a digitally signed document.')}</div>
+  <div class="foot">${L('Page')} 1 / 1 &nbsp; ${quote ? (nonGst ? L('This is a quotation.') : L('This is a quotation, not a tax invoice.')) : L('This is a digitally signed document.')}</div>
 </section>`;
 }
 
@@ -6422,6 +6547,7 @@ const INVOICE_WATERMARKS = {
 };
 
 function renderInto(target, n = 1) {
+  enforceTaxMode();
   closeDiscountMenu();   // a rebuilt sheet would leave the suggestion list pointing at nothing
   closeSelectMenu();
   if (!archivePreviewInvoice) S.style = defaultTemplateStyle();
@@ -6729,7 +6855,7 @@ function openDirectoryDrawer(kind, index) {
     ]
     : [
       ['name', 'Item name', record.name, 'text', 200, true],
-      ['hsn', 'HSN/SAC', record.hsn, 'text', 50, true],
+      ...(itemFormTaxFields().hsn ? [['hsn', 'HSN/SAC', record.hsn, 'text', 50, businessTaxMode() === 'gst']] : []),
       ['cost', 'Purchase price', record.cost > 0 ? record.cost : '', 'number', null, false],
       ['rate', 'Retail price', record.rate, 'number', null, true],
       ['wholesaleRate', 'Wholesale price', record.wholesaleRate > 0 ? record.wholesaleRate : '', 'number', null, false],
@@ -6750,7 +6876,7 @@ function openDirectoryDrawer(kind, index) {
   $('#directoryDrawerFields').innerHTML = fields.map(([name, label, value, type, maxLength, required]) =>
     `<label class="customer-drawer-field ${kind === 'customer' && name === 'billing' ? 'profile-drawer-wide' : ''}" data-field="${name}">${label}<input class="form-control" name="${name}" type="${type === 'email' ? 'text' : type}"${type === 'email' ? ' inputmode="email"' : ''} value="${esc(value)}" placeholder="${placeholders[name]}" ${maxLength ? `maxlength="${maxLength}"` : 'min="0" step="any"'} ${required ? 'required' : ''} autocomplete="off">${name === 'gstin' ? `<span class="gstin-hint d-block" data-gstin-hint>${gstinHintHTML(value)}</span>` : ''}${kind === 'item' && name === 'hsn' ? hsnHintHTML(value) : ''}</label>`
   ).join('') + (kind === 'item'
-    ? `<label class="customer-drawer-field" data-field="unit">Unit${itemUnitSelectHTML(normalizeItemUnit(record.unit))}</label><label class="customer-drawer-field" data-field="gst">GST %${itemGstSelectHTML(normalizeItemGst(record.gst))}</label>`
+    ? `<label class="customer-drawer-field" data-field="unit">Unit${itemUnitSelectHTML(normalizeItemUnit(record.unit))}</label>${itemFormTaxFields().gst ? `<label class="customer-drawer-field" data-field="gst">GST %${itemGstSelectHTML(normalizeItemGst(record.gst))}</label>` : ''}${itemFormTaxFields().fee ? `<label class="customer-drawer-field" data-field="fee">${esc(itemFormTaxFields().feeName)} %<input class="form-control" name="fee" type="number" min="0" max="100" step="any" value="${record.fee > 0 ? record.fee : ''}" placeholder="For example 1 or 1.05"></label>` : ''}`
     : `<label class="customer-drawer-field" data-field="priceList">Price list${priceListSelectHTML(record.priceList)}</label><div class="profile-drawer-wide customer-drawer-extras">${customerExtrasEditorHTML(record)}</div>`);
   $('#directoryDrawerTitle').textContent = kind === 'customer' ? 'Edit customer details' : 'Edit item details';
   $('#directoryDrawerIntro').textContent = `Changes will be saved to ${kind === 'customer' ? 'customers.csv' : 'items.csv'}.`;
@@ -6785,13 +6911,16 @@ function openProfileDrawer(kind, index) {
     branch: 'Enter bank branch',
     upi: 'Enter UPI ID',
     signName: 'Leave empty to use the business name',
+    taxName: 'For example Mandi fee',
+    billTitle: 'For example BILL, Cash memo or Bill of Supply',
     profileName: 'Enter a name for this set',
     terms: 'Enter one term or condition per line'
   };
   const fields = profileFields(kind).map(([key, label, type, required]) => {
     const value = profile[key];
+    if (type === 'taxmode') return taxModeSelectHTML(value);
     if (type === 'checkbox') {
-      return `<div class="form-check mb-3 profile-drawer-check" data-field="${key}"><input class="form-check-input" id="profileDrawer-${key}" type="checkbox" name="${key}" ${value ? 'checked' : ''}><label class="form-check-label" for="profileDrawer-${key}">${esc(label)}</label></div>`;
+      return `<div class="form-check mb-3 profile-drawer-check ${key === 'showGstin' ? 'profile-drawer-wide' : ''}" data-field="${key}" ${taxFieldHidden(key, taxModeOf(profile)) ? 'hidden' : ''}><input class="form-check-input" id="profileDrawer-${key}" type="checkbox" name="${key}" ${value ? 'checked' : ''}><label class="form-check-label" for="profileDrawer-${key}">${profileCheckLabel(key, label)}</label></div>`;
     }
     if (type === 'state') {
       return `<label class="customer-drawer-field" data-field="${key}">${esc(label)}<select class="form-select" name="${key}" ${required ? 'required' : ''}>${stateOpts(value)}</select></label>`;
@@ -6802,7 +6931,7 @@ function openProfileDrawer(kind, index) {
       return `<label class="customer-drawer-field profile-drawer-wide" data-field="${key}">${esc(label)}<textarea class="form-control" name="${key}" rows="5" placeholder="${placeholders[key]}" ${required ? 'required' : ''}>${esc(text)}</textarea></label>`;
     }
     const inputType = type === 'tel' ? 'tel' : 'text';   // email: a text box with the email keyboard, checked by the app
-    return `<label class="customer-drawer-field" data-field="${key}">${esc(label)}<input class="form-control" type="${inputType}"${type === 'email' ? ' inputmode="email"' : ''} name="${key}" value="${esc(value)}" placeholder="${placeholders[key] || `Enter ${label.toLowerCase()}`}" ${required ? 'required' : ''} autocomplete="off"></label>`;
+    return `<label class="customer-drawer-field ${key === 'taxName' || key === 'billTitle' ? 'profile-drawer-wide' : ''}" data-field="${key}" ${kind === 'seller' && taxFieldHidden(key, taxModeOf(profile)) ? 'hidden' : ''}>${esc(label)}<input class="form-control" type="${inputType}"${type === 'email' ? ' inputmode="email"' : ''} name="${key}" value="${esc(value)}" placeholder="${placeholders[key] || `Enter ${label.toLowerCase()}`}" ${required ? 'required' : ''} autocomplete="off"></label>`;
   }).join('');
 
   $('#directoryDrawerFields').innerHTML = fields;
@@ -6993,7 +7122,7 @@ let setupStep = 0;
 
 function highlightEditorSection(sec) {
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
-  const navSec = sec === 'customer' ? 'customerDirectory' : sec;
+  const navSec = sec === 'customer' ? 'customerDirectory' : ['meta', 'bank', 'terms'].includes(sec) ? 'seller' : sec;   // the four setup tabs share one menu item
   const navBtn = sec === 'invoiceArchive'
     ? $('#nav-invoice-archive')
     : document.querySelector(`.nav-item[data-edit="${navSec}"]`);
@@ -7173,8 +7302,8 @@ function syncQuotationToggle() {
   const copies = document.querySelector('.topbar-copies-setting');
   if (copies) copies.hidden = quote;
   if (!$('#sheets').hidden) {
-    $('#topbarTitle').textContent = quote ? 'Quotation Preview' : 'Tax Invoice Preview';
-    $('#topbarIntro').textContent = quote ? 'Create and preview your quotation.' : 'Create and preview your GST invoice.';
+    $('#topbarTitle').textContent = quote ? 'Quotation Preview' : businessTaxMode() === 'gst' ? 'Tax Invoice Preview' : 'Bill Preview';
+    $('#topbarIntro').textContent = quote ? 'Create and preview your quotation.' : businessTaxMode() === 'gst' ? 'Create and preview your GST invoice.' : 'Create and preview your bill.';
   }
 }
 document.addEventListener('change', e => {
@@ -7187,8 +7316,8 @@ function showGeneratePage() {
   setupWizard = false;
   $('#dashboardPage').hidden = true;
   $('#sheets').hidden = false;
-  $('#topbarTitle').textContent = isQuotation() ? 'Quotation Preview' : 'Tax Invoice Preview';
-  $('#topbarIntro').textContent = isQuotation() ? 'Create and preview your quotation.' : 'Create and preview your GST invoice.';
+  $('#topbarTitle').textContent = isQuotation() ? 'Quotation Preview' : businessTaxMode() === 'gst' ? 'Tax Invoice Preview' : 'Bill Preview';
+  $('#topbarIntro').textContent = isQuotation() ? 'Create and preview your quotation.' : businessTaxMode() === 'gst' ? 'Create and preview your GST invoice.' : 'Create and preview your bill.';
   document.title = 'Generate Invoice | GST Invoice Generator';
   document.body.classList.remove('dashboard-mode');
   refreshCsvConnectionStatus();
@@ -7238,6 +7367,9 @@ function pictureFieldHTML(key, label, value) {
 }
 
 
+// Business & Invoice Setup is one page with four tabs; each tab is still opened by its own name (seller, meta, bank, terms).
+const SETUP_TABS = [['seller', 'Seller Info'], ['meta', 'Invoice Details'], ['bank', 'Bank & UPI'], ['terms', 'Terms & Conditions']];
+const setupTabsHTML = sec => `<div class="archive-tabs setup-tabs" role="tablist" aria-label="Business and invoice setup">${SETUP_TABS.map(([key, name]) => `<button type="button" class="archive-tab ${sec === key ? 'is-active' : ''}" role="tab" aria-selected="${sec === key}" data-edit="${key}">${name}</button>`).join('')}</div>`;
 function openEditor(sec) {
   const toSignature = sec === 'sign';   // the old Signature page, and the signature box's Edit button
   if (toSignature) sec = 'seller';
@@ -7245,6 +7377,7 @@ function openEditor(sec) {
   leaveArchivePreview();
   setupWizard = false;
   edSec = sec;
+  const inSetup = SETUP_TABS.some(([key]) => key === sec);
   $('#dashboardPage').hidden = false;
   $('#sheets').hidden = true;
   const extraPage = (typeof gstrPageFor === 'function' && gstrPageFor(sec)) || (typeof purchasePageFor === 'function' ? purchasePageFor(sec) : null);   // GST Return (gstr1.js); Suppliers, Purchase Bills, Expenses (purchases.js)
@@ -7259,7 +7392,7 @@ function openEditor(sec) {
             : sec === 'trash' ? 'Trash'
             : sec === 'invoiceArchive' ? 'View All Invoices'
                 : SECT[sec]?.[0] || 'Invoice Settings';
-  document.title = `${pageTitle} | GST Invoice Generator`;
+  document.title = `${inSetup ? 'Business & Invoice Setup' : pageTitle} | GST Invoice Generator`;
   document.body.classList.add('dashboard-mode');
   const descriptions = {
     seller: 'Manage your business identity, contact details and signature shown on invoices.',
@@ -7288,6 +7421,7 @@ function openEditor(sec) {
     : sec === 'invoiceArchive' ? 'View All Invoices'
     : sec === 'terms' ? 'Terms & Conditions'
         : SECT[sec]?.[0] || 'Invoice settings';
+  if (inSetup) $('#topbarTitle').textContent = 'Business & Invoice Setup';
   $('#topbarIntro').textContent = extraPage ? extraPage.intro : descriptions[sec] || '';
   const content = extraPage ? extraPage.html : sec === 'items' ? itemsEditor()
     : sec === 'seller' ? profileDirectoryHTML(sec)   // each seller's signature is in its Add / Edit drawer
@@ -7301,7 +7435,7 @@ function openEditor(sec) {
           : sec === 'trash' ? trashPageHTML()
           : (sec === 'meta' ? '<div class="meta-fields-grid">' : '') + SECT[sec][1].map(field => fieldHTML(sec, field)).join('') + (sec === 'meta' ? '</div>' + numberingSettingsHTML() : '');
   refreshCsvConnectionStatus();
-  $('#edBody').innerHTML = `<section class="dashboard-card">${content}</section>`;
+  $('#edBody').innerHTML = `<section class="dashboard-card">${inSetup ? setupTabsHTML(sec) : ''}${content}</section>`;
   if (toSignature) {   // the signature is edited with the seller: open the active seller's Edit drawer
     const active = activeProfileIndex('seller');
     if (active >= 0) openProfileDrawer('seller', active);
@@ -8505,14 +8639,14 @@ document.addEventListener('click', async e => {
     S.items[row].rate = itemRateFor(di, S.customer?.priceList);
     S.items[row].unit = normalizeItemUnit(di.unit);
     S.items[row].unitExplicit = true;
-    S.items[row].gst = normalizeItemGst(di.gst);
+    S.items[row].gst = itemTaxFor(di);
     if (!(+S.items[row].qty > 0)) S.items[row].qty = 1;   // every item starts with a quantity of 1
     save(); render();
   }
   // Item dropdown: custom item
   if (t.closest('[data-itemcustom]')) {
     const row = +t.closest('[data-itemcustom]').dataset.itemcustom;
-    S.items[row] = { name: '', hsn: '', rate: 0, qty: S.items[row]?.qty || 1, unit: S.items[row]?.unit || S.items[0]?.unit || 'Nos', unitExplicit: S.items[row]?.unitExplicit || false, gst: S.items[row]?.gst || 18, disc: 0, custom: true };
+    S.items[row] = { name: '', hsn: '', rate: 0, qty: S.items[row]?.qty || 1, unit: S.items[row]?.unit || S.items[0]?.unit || 'Nos', unitExplicit: S.items[row]?.unitExplicit || false, gst: invoiceTaxMode() === 'gst' ? (S.items[row]?.gst || 18) : 0, disc: 0, custom: true };
     save(); render();
     const nameBox = document.querySelector(`[data-icustomname="${row}"]`);   // ready to type the name
     if (nameBox) nameBox.focus();
@@ -8522,7 +8656,7 @@ document.addEventListener('click', async e => {
   if (t.closest('[data-icustomback]')) {
     const row = +t.closest('[data-icustomback]').dataset.icustomback;
     const old = S.items[row] || {};
-    S.items[row] = { name: '', hsn: '', rate: 0, qty: old.qty || 1, unit: old.unit || 'Nos', unitExplicit: false, gst: 18, disc: 0 };
+    S.items[row] = { name: '', hsn: '', rate: 0, qty: old.qty || 1, unit: old.unit || 'Nos', unitExplicit: false, gst: invoiceTaxMode() === 'gst' ? 18 : 0, disc: 0 };
     save(); render();
     return;
   }
@@ -8925,7 +9059,7 @@ document.addEventListener('change', e => {
   if (e.target.dataset.irate !== undefined) {
     const item = S.items[+e.target.dataset.irate];
     const displayedRate = e.target.value === '' ? '' : +e.target.value;
-    item.rate = displayedRate === '' ? '' : displayedRate * (S.priceMode === 'incl' ? 1 + (+item.gst || 0) / 100 : 1);
+    item.rate = displayedRate === '' ? '' : displayedRate * (S.priceMode === 'incl' && invoiceTaxMode() === 'gst' ? 1 + (+item.gst || 0) / 100 : 1);
     save(); render();
   }
   if (e.target.dataset.ivalue !== undefined) {
@@ -8938,7 +9072,7 @@ document.addEventListener('change', e => {
       return;
     } else {
       const taxableValue = +e.target.value;
-      const amountBeforeTax = S.priceMode === 'incl'
+      const amountBeforeTax = S.priceMode === 'incl' && invoiceTaxMode() === 'gst'
         ? taxableValue * (1 + (+item.gst || 0) / 100)
         : taxableValue;
       item.rate = (amountBeforeTax + (+item.disc || 0)) / +item.qty;
@@ -10049,6 +10183,14 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('click', e => { if (e.target.closest?.('#bulkItemApply')) applyBulkModal(); });
 
+
+// Show GSTIN (beside the price list): hides or shows the customer's GSTIN on this invoice only. The GSTIN itself stays in the data (tax type, GSTR-1).
+document.addEventListener('change', e => {
+  if (e.target.dataset?.showgstin === undefined) return;
+  if (e.target.checked) delete S.customer.hideGstin; else S.customer.hideGstin = true;
+  save();
+  render();
+});
 
 // Price list selector on the invoice: switching it re-prices the rows picked from the item list.
 document.addEventListener('change', e => {

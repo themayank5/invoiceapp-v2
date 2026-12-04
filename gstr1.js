@@ -5,7 +5,7 @@
 const GSTR1_KEY = 'gst_invoice_gstr1_v1';
 const GSTR1_ZERO_TYPES = [['nil', 'Nil-rated'], ['exempt', 'Exempt'], ['nongst', 'Non-GST']];
 // The app's units as GST "unit quantity codes" (all in the official template's list).
-const GSTR1_UQC = { 'nos': 'NOS', 'kg': 'KGS', 'gm': 'GMS', 'litre': 'LTR', 'metre': 'MTR', 'sq. metre': 'SQM', 'box': 'BOX', 'packet': 'PAC', 'set': 'SET', 'pair': 'PRS', 'dozen': 'DOZ' };
+const GSTR1_UQC = { 'nos': 'NOS', 'kg': 'KGS', 'gm': 'GMS', 'litre': 'LTR', 'metre': 'MTR', 'sq. metre': 'SQM', 'box': 'BOX', 'packet': 'PAC', 'set': 'SET', 'pair': 'PRS', 'dozen': 'DOZ', 'quintal': 'QTL', 'tonne': 'TON', 'bag': 'BAG', 'bunch': 'BUN' };
 const GSTR1_SECTIONS = [
   ['b2b', 'B2B', 'Table 4', 'Invoices to customers with a GSTIN'],
   ['b2cl', 'B2C Large', 'Table 5', 'Other-state sales to customers without a GSTIN, above ₹1 lakh each'],
@@ -115,7 +115,7 @@ const gstr1Gst = o => money2((o.igst || 0) + (o.cgst || 0) + (o.sgst || 0));
 /* ---------- the return for one period ---------- */
 function gstr1Data(period, gstin = '') {
   const inPeriod = r => { const d = String(r.invoiceDate || '').slice(0, 10); return d >= period.from && d <= period.to; };
-  const documents = archivedInvoices.map((r, index) => ({ r, index })).filter(({ r }) => ['saved', 'cancelled', 'creditnote'].includes(r.status) && inPeriod(r));
+  const documents = archivedInvoices.map((r, index) => ({ r, index })).filter(({ r }) => ['saved', 'cancelled', 'creditnote'].includes(r.status) && inPeriod(r) && taxModeOf(r.snapshot?.seller) === 'gst');   // plain bills and own-fee bills are not GST sales
   const gstins = [...new Set(documents.map(({ r }) => gstr1SellerGstin(r)).filter(Boolean))].sort();
   const chosen = gstins.length > 1 ? (gstins.includes(gstin) ? gstin : gstins[0]) : '';
   const mine = documents.filter(({ r }) => !chosen || gstr1SellerGstin(r) === chosen);
@@ -358,7 +358,7 @@ function gstr1PageHTML() {
 const GSTR1_RATES = [0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28, 40];
 // Place of supply exactly as the tool writes it
 const GSTR1_POS = { '01': 'Jammu & Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan', '09': 'Uttar Pradesh', '10': 'Bihar', '11': 'Sikkim', '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur', '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya', '18': 'Assam', '19': 'West Bengal', '20': 'Jharkhand', '21': 'Odisha', '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat', '25': 'Daman & Diu', '26': 'Dadra & Nagar Haveli & Daman & Diu', '27': 'Maharashtra', '29': 'Karnataka', '30': 'Goa', '31': 'Lakshdweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry', '35': 'Andaman & Nicobar Islands', '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh', '97': 'Other Territory' };
-const GSTR1_UQC_NAMES = { NOS: 'NUMBERS', KGS: 'KILOGRAMS', GMS: 'GRAMMES', LTR: 'LITRES', MTR: 'METERS', SQM: 'SQUARE METERS', BOX: 'BOX', PAC: 'PACKS', SET: 'SETS', PRS: 'PAIRS', DOZ: 'DOZENS', OTH: 'OTHERS' };
+const GSTR1_UQC_NAMES = { NOS: 'NUMBERS', KGS: 'KILOGRAMS', GMS: 'GRAMMES', LTR: 'LITRES', MTR: 'METERS', SQM: 'SQUARE METERS', BOX: 'BOX', PAC: 'PACKS', SET: 'SETS', PRS: 'PAIRS', DOZ: 'DOZENS', QTL: 'QUINTAL', TON: 'TONNES', BAG: 'BAGS', BUN: 'BUNCHES', OTH: 'OTHERS' };
 const gstr1Pos = code => (GSTR1_POS[code] ? `${code}-${GSTR1_POS[code]}` : '');
 const gstr1Date = iso => { const [y, m, d] = String(iso || '').slice(0, 10).split('-'); return y && m && d ? `${d}-${GSTR1_MONTHS[Number(m) - 1]}-${y}` : ''; };
 const gstr1Amt = v => money2(v).toFixed(2);

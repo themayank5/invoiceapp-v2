@@ -111,7 +111,7 @@ function statementDocHTML(st) {
     ...st.rows.map(e => `<tr><td style="${cell};white-space:nowrap">${esc(dt(e.date))}</td><td style="${cell}">${particulars(e)}</td><td style="${num}">${e.debit ? stMoney(e.debit) : ''}</td><td style="${num};color:#15803d">${e.credit ? stMoney(e.credit) : ''}</td><td style="${num};font-weight:600">${stMoney(e.balance)}</td></tr>`)
   ].join('');
   const empty = !st.rows.length ? `<tr><td colspan="5" style="${cell};text-align:center;color:#64748b;padding:16px">No invoices or payments in this period.</td></tr>` : '';
-  const sellerLines = [s.addr ? esc(s.addr).replace(/\n/g, '<br>') : '', s.gstin ? `GSTIN: ${esc(s.gstin)}` : '', [s.mobile ? `Phone: ${esc(s.mobile)}` : '', s.email ? esc(s.email) : ''].filter(Boolean).join(' · ')].filter(Boolean).join('<br>');
+  const sellerLines = [s.addr ? esc(s.addr).replace(/\n/g, '<br>') : '', sellerGstinShown(s) ? `GSTIN: ${esc(s.gstin)}` : '', [s.mobile ? `Phone: ${esc(s.mobile)}` : '', s.email ? esc(s.email) : ''].filter(Boolean).join(' · ')].filter(Boolean).join('<br>');
   const custLines = [c.billing ? esc(c.billing).replace(/\n/g, '<br>') : '', c.gstin ? `GSTIN: ${esc(c.gstin)}` : '', c.phone ? `Phone: ${esc(c.phone)}` : ''].filter(Boolean).join('<br>');
   return `<div class="statement-doc" style="font-family:Inter,Arial,Helvetica,sans-serif;color:#0f172a;background:#fff;width:100%;box-sizing:border-box;padding:4px 6px">
     <table style="width:100%;border-collapse:collapse"><tr>

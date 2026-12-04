@@ -187,6 +187,8 @@ function newCnDraft(index) {
   };
 }
 
+// What the tax on this invoice is called: GST, your own fee, or nothing (a plain bill).
+const cnTaxWord = record => { const seller = record?.snapshot?.seller, mode = taxModeOf(seller); return mode === 'gst' ? 'GST' : mode === 'own' ? taxNameOf(seller) : ''; };
 function cnFigures() {
   const record = archivedInvoices[cnDraft.index];
   if (!record) return null;
@@ -208,7 +210,7 @@ function cnSummaryHTML() {
   if (!f) return '';
   const row = (label, value, cls = '') => `<div class="${cls}"><span>${label}</span><b>${value}</b></div>`;
   return `<div class="cn-summary">
-      <div class="cn-sum-card is-credit">${row('Taxable value', rs(f.taxable))}${row('GST', rs(f.gst))}${row('Credit note total', rs(f.total), 'is-total')}</div>
+      <div class="cn-sum-card is-credit">${row('Taxable value', rs(f.taxable))}${cnTaxWord(f.record) ? row(esc(cnTaxWord(f.record)), rs(f.gst)) : ''}${row('Credit note total', rs(f.total), 'is-total')}</div>
       <div class="cn-sum-card">${row('Invoice total', rs(f.record.total))}${f.already ? row('Earlier credit notes', `−${rs(f.already)}`) : ''}${row('Received', rs(f.info.paid))}${row('Balance due after this', f.dueAfter > 0 ? rs(f.dueAfter) : 'Nil', f.dueAfter > 0 ? 'is-due' : 'is-nil')}</div>
     </div>
     ${f.excess > 0 ? `<div class="cn-excess">
@@ -225,20 +227,22 @@ function cnSummaryHTML() {
 function cnLinesHTML(record) {
   const [, , mode] = cnReason(cnDraft.reason);
   const lines = creditableLines(record);
+  const tw = cnTaxWord(record);   // 'GST', your fee's name, or '' for a plain bill
+  const before = tw ? ` before ${esc(tw)}` : '';
   const rows = lines.map(l => {
     if (mode === 'return') {
       const v = cnDraft.qty[l.i] ?? '';
-      return `<tr class="${l.qtyLeft <= 0 ? 'is-done' : ''}"><td><b>${esc(l.name)}</b><div class="cn-sub">${rs(l.unitValue)} per ${esc(l.unit || 'unit')} before GST · GST ${l.gst}%</div></td>
+      return `<tr class="${l.qtyLeft <= 0 ? 'is-done' : ''}"><td><b>${esc(l.name)}</b><div class="cn-sub">${rs(l.unitValue)} per ${esc(l.unit || 'unit')}${before}${tw ? ` · ${esc(tw)} ${l.gst}%` : ''}</div></td>
         <td class="text-end">${qtyText(l.sold)} ${esc(l.unit)}${l.returnedQty ? `<div class="cn-sub">${qtyText(l.returnedQty)} returned earlier</div>` : ''}</td>
         <td class="text-end"><input class="form-control form-control-sm cn-input" inputmode="decimal" autocomplete="off" data-cn-qty="${l.i}" value="${esc(v)}" placeholder="0" ${l.qtyLeft <= 0 ? 'disabled' : ''} aria-label="Quantity returned: ${esc(l.name)}"><div class="cn-sub">max ${qtyText(l.qtyLeft)}</div></td></tr>`;
     }
     const v = cnDraft.amt[l.i] ?? '';
-    return `<tr class="${l.valueLeft <= 0 ? 'is-done' : ''}"><td><b>${esc(l.name)}</b><div class="cn-sub">GST ${l.gst}%</div></td>
+    return `<tr class="${l.valueLeft <= 0 ? 'is-done' : ''}"><td><b>${esc(l.name)}</b><div class="cn-sub">${tw ? `${esc(tw)} ${l.gst}%` : ''}</div></td>
       <td class="text-end">${rs(l.value)}${l.creditedValue ? `<div class="cn-sub">${rs(l.creditedValue)} credited earlier</div>` : ''}</td>
-      <td class="text-end"><input class="form-control form-control-sm cn-input" inputmode="decimal" autocomplete="off" data-cn-amt="${l.i}" value="${esc(v)}" placeholder="0.00" ${l.valueLeft <= 0 ? 'disabled' : ''} aria-label="Amount to credit before GST: ${esc(l.name)}"><div class="cn-sub">max ${rs(l.valueLeft)}</div></td></tr>`;
+      <td class="text-end"><input class="form-control form-control-sm cn-input" inputmode="decimal" autocomplete="off" data-cn-amt="${l.i}" value="${esc(v)}" placeholder="0.00" ${l.valueLeft <= 0 ? 'disabled' : ''} aria-label="Amount to credit${before}: ${esc(l.name)}"><div class="cn-sub">max ${rs(l.valueLeft)}</div></td></tr>`;
   }).join('');
-  return `<table class="table table-sm cn-lines"><thead><tr><th>Item</th><th class="text-end">${mode === 'return' ? 'Sold' : 'Billed (before GST)'}</th><th class="text-end cn-col-input">${mode === 'return' ? 'Qty returned' : 'Credit (before GST)'}</th></tr></thead><tbody>${rows}</tbody></table>
-    ${mode === 'return' ? `<label class="cn-check"><input type="checkbox" class="form-check-input" name="cnRestock" ${cnDraft.restock ? 'checked' : ''}> Put the returned items back in stock</label>` : '<p class="cn-hint">Enter the amount to take off each item, before GST. The GST on it is worked out at the item\'s rate.</p>'}`;
+  return `<table class="table table-sm cn-lines"><thead><tr><th>Item</th><th class="text-end">${mode === 'return' ? 'Sold' : `Billed${before ? ` (${before.trim()})` : ''}`}</th><th class="text-end cn-col-input">${mode === 'return' ? 'Qty returned' : `Credit${before ? ` (${before.trim()})` : ''}`}</th></tr></thead><tbody>${rows}</tbody></table>
+    ${mode === 'return' ? `<label class="cn-check"><input type="checkbox" class="form-check-input" name="cnRestock" ${cnDraft.restock ? 'checked' : ''}> Put the returned items back in stock</label>` : (tw === 'GST' ? '<p class="cn-hint">Enter the amount to take off each item, before GST. The GST on it is worked out at the item\'s rate.</p>' : `<p class="cn-hint">Enter the amount to take off each item${before}.${tw ? ` The ${esc(tw)} on it is worked out at the item\'s rate.` : ''}</p>`)}`;
 }
 
 function renderCreditNoteDrawer() {
