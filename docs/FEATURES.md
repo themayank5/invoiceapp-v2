@@ -122,7 +122,7 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
 - Format **INV/YY-YY/NNN**, for example `INV/26-27/001`. The format is fixed: there is no prefix or auto-number setting and the invoice number box is read-only, so a user cannot make a number that GST rejects (longer than 16 characters, wrong characters, repeated or skipped).
 - Financial year runs April to March; the count **restarts at 001 every April**.
-- Starts at 3 digits and grows automatically (1000, 10000 and so on).
+- Starts at 3 digits (001). The prefix `INV/26-27/` is 10 characters and GST allows 16, so the count can reach 999,999 in a financial year.
 - Next number = highest used in that financial year across saved invoices and a counter (kept in the browser and in `app-settings.json`), so a number is not reused after a deletion. **Drafts do not use numbers.**
 - If the invoice date moves into another financial year, an auto-generated number moves with it.
 - The *Invoice Details* page only shows the next number and explains the format (plus the "Reset invoice number (testing)" button while the test tools are on).
@@ -158,10 +158,10 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Period filter**: All time, This month, Last month, This quarter, This financial year, Custom range.
 - **KPI cards**: Total Invoiced, This Month's Sales (with change versus last month), Average Invoice Value, Top Customer.
 - Search by invoice number or customer name; sortable columns; pagination with a rows-per-page choice.
-- **Row buttons**: a numbered document is never deleted, so the number series has no gap (GST Rule 46). A saved invoice has **View | Share | Cancel**; a cancelled invoice and a credit note have **View | Share** and a "Kept" tag; quotations have **View | Share | Delete**; drafts have **View | Delete**. Cancelling and restoring are written into the invoice's history (date and reason), shown when you view it.
+- **Row buttons**, in this order: **View | Cancel (or Restore) | Share**. A numbered document is never deleted, so the number series has no gap (GST Rule 46). Cancelling asks for a **reason** and a note; restoring brings the document back; both are written into its history (date and reason), shown when you view it. A cancelled invoice or note looks cancelled (red row, CANCELLED tag) and shows **Restore** instead of Cancel. Quotations and drafts, which have no number yet, have **Delete** (to Trash). While the test tools are on (`SHOW_TEST_TOOLS` in `app.js`), a small testing-only 🗑 button also appears on numbered documents; it goes away when the switch is set to false for production.
 - **Share** opens a window with the invoice as a **picture** (the whole invoice, even a long one) and a **Copy as image** button. After copying, paste it into the WhatsApp chat (or any app) with Ctrl+V. If the browser refuses to copy, the window says how to copy it by hand. The window shows a quotation the same way.
 - **View** opens a side drawer with the full preview. Saved invoices can be printed there (**Print Invoice**); quotations get **Edit Quotation**, **Convert to Invoice** and **Print Quotation**; drafts get **Edit**, **Save Draft** and **Save & Print** (which numbers and finalises them).
-- **Delete** removes a record with confirmation.
+- **Delete** (quotations and drafts only) removes a record with confirmation and moves it to Trash.
 - **Payment column** on saved invoices: **Paid**, **Part paid** (with "₹X of ₹Y") or **Not paid**, a **Due in N days** or **Overdue · N days** tag, and **+ Record payment** while money is due. A filter shows only paid, part paid, not paid or overdue invoices, and a **Money Owed** card shows the total due (click it to filter). See section 12.
 
 ---
@@ -193,9 +193,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 - Item catalogue stored in `items.csv` (name, HSN/SAC, rate, unit, GST, purchase price / cost, active, price history).
 - **Add**, **edit**, **delete**, **import from another CSV**, **download a CSV template** (the **Show CSV import** button sits in the "Add an item" card).
-- **Validation**: HSN/SAC must be 4, 6 or 8 digits (6 or 8 when the seller says the yearly turnover is above ₹5 crore); rate and GST rate checks.
-- **E-invoicing notice**: when the turnover answer is "Yes" (above ₹5 crore), a yellow box in the turnover card and on the GST Return page, and a toast when the user picks "Yes", say plainly that GST then needs e-invoicing (an IRN from the government portal for sales to registered businesses) and that InvoiceGen cannot do it. The app does not make IRNs or e-invoice JSON.
-- **Last year's turnover question** ("Was your turnover in the last financial year above ₹5 crore?", as the law uses the previous financial year): asked in the first-time setup (business details step) and kept on the *Invoice Details* tab (GST sellers). The answer is the same setting as the tick on the GST Return page. When it is "above ₹5 crore": the HSN box in Item Details says "enter a 6-digit HSN code", a short code cannot be saved, old short codes show as Invalid, and a GST invoice with an item whose HSN is shorter than 6 digits is not saved (the message names the item).
+- **Validation**: HSN/SAC must be numbers only with 4, 6 or 8 digits; **6 or 8 digits when you say last year's turnover was above ₹5 crore** (section 22). The hint under the HSN box says which applies. Rate and GST rate checks.
 - **Duplicate warning** when a new item name looks the same as, or similar to, an existing item.
 - **Price history** recorded automatically when a rate changes.
 - **Purchase price and margin** per item.
@@ -295,10 +293,11 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **First-time setup wizard** (Seller, Bank & UPI, Signature, Terms) when the app is opened with no data.
 - **Seller Info**: business name, GSTIN (validated), a **Show my GSTIN on invoices** tick box per seller profile (ticked by default; untick it to leave your GSTIN off the invoice, the customer statement and the supplier documents; the list marks such a profile "Hidden on invoices" and shows a coloured label under every seller's name (blue GST, amber No tax, green Own tax with its name); saved in `seller.csv` as `show_gstin`; an invoice keeps the choice it was made with), address, mobile, email, state, logo upload. Multiple seller profiles with *Use / Edit / Delete*, CSV import and template, stored in `seller.csv`. The "Show CSV import" button is in the top right of the "Add a seller profile" card.
 - **Bank & UPI**: bank, account number, IFSC (validated), branch, UPI ID, option to include the invoice total in the UPI QR. Multiple profiles, stored in `bank.csv`. **Terms & Conditions**: named sets of terms, stored in `terms.csv`. Both have the same CSV import button.
+- **Composition scheme** (a fourth *Tax type*, saved in `seller.csv` as `composition`): works like No tax with a GSTIN (a bill of supply with GSTIN, HSN/SAC and the customer's GSTIN, no GST anywhere, hidden from GST reports and GSTR-1) and in addition: the title is fixed to BILL OF SUPPLY, the line "Composition taxable person, not eligible to collect tax on supplies" is printed above the items (also on the receipt layout, in Hindi when the document is in Hindi), the seller form refuses it without a GSTIN, a sale whose place of supply is another state is blocked at save (and warned about on the invoice) because CGST Act Section 10(2)(b) bars composition sellers from inter-state sales, and the GST Return page says composition sellers file CMP-08 and GSTR-4 instead (the app does not prepare them).
 - **Tax type** (per seller profile, in the same drawer): **GST** (the default: a tax invoice with GSTIN, HSN and CGST / SGST / IGST), **No tax** (a plain bill or bill of supply), or **My own tax or fee** with a name you type (for example Mandi fee). The bill title is your choice for the last two (BILL, CASH MEMO, BILL OF SUPPLY…; saved in `seller.csv` as `tax_type`, `tax_name` and `bill_title`). For No tax and My own tax the invoice and bill: use the title and "Bill No / Bill Date"; leave out place of supply and the CGST / SGST / IGST lines, and for My own tax also HSN/SAC, your GSTIN and the customer's GSTIN. A No tax bill from a seller who entered a GSTIN is a bill of supply: it prints your GSTIN, an HSN/SAC column and the customer's GSTIN (CGST Rule 49 asks for them), and warns on screen about items without an HSN; without a GSTIN it is a plain bill with none of these (Item Details then shows HSN/SAC for such a seller); hide the Price Mode setting (always "added on top"); and, for My own tax, show a fee % per item (from Item Details, or typed on a custom row) and one "Mandi fee 1%" line per rate in the totals, with no CGST / SGST split. The item forms (Add and Edit) ask for every tax your seller profiles use (GST % with HSN/SAC, and the fee %, named after your tax), so an item is filled in once and works under every seller; the item list and detail drawer show only the one of the active seller (GST %, or the fee %, or neither for No tax). HSN/SAC is required only while the active seller is on GST. items.csv has a `fee` column. Each invoice keeps the tax type it was made with. GST reports, GST to pay and GSTR-1 hide themselves for these sellers and never count such bills. Switching the seller (Use) switches the tax type. New units: Quintal, Tonne, Bag, Crate, Bunch.
 - **Signature**: signature image upload and the name shown below it.
 - **Logo and signature pictures** are checked and **shrunk to at most 500 pixels** when uploaded (non-images and files over 10 MB are refused).
-- **Invoice Details**: invoice number, dates, place of supply and the numbering settings.
+- **Invoice Details**: invoice number (read-only, section 6), dates, place of supply, and the **Last year's turnover** question (GST sellers; section 22).
 - The active profile in each group feeds every new invoice.
 
 ---
@@ -322,7 +321,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
   - puts the picture files back, writes the CSV files, reads each back and compares it;
   - if anything fails, **the files already written are put back** (and a message names any that could not be);
   - reloads the data without a page refresh.
-- **Numbering is never copied from a backup.** The counters can only go up: the next number follows the highest number used in the backup, your current invoices or your current counter. The confirm dialog shows both highest numbers and the next invoice number. Your numbering prefix and auto-numbering setting are kept.
+- **Numbering is never copied from a backup.** The counters can only go up: the next number follows the highest number used in the backup, your current invoices or your current counter. The confirm dialog shows both highest numbers and the next invoice number. The numbering format is fixed (INV/YY-YY/NNN), so there is no prefix or auto-number setting to keep.
 - A checkbox **"Also restore my template settings"** (ticked by default) controls whether template settings come from the backup.
 - An older backup that still has pictures inside its CSV files is cleaned up after restoring.
 - **72-month record rule**: the *Backup & Restore* page has a card "Keep your records for 72 months" (GST Section 36: records are kept 72 months after the annual return due date; keep a copy on a pen drive or cloud drive too), and the reminder banner repeats it. The reminder is on by default (every 7 days) and a note suggests keeping it on.
@@ -336,7 +335,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Pictures stored once**: logo and signature are saved as files in `csv/images/<fingerprint>.<png|jpg|…>`. `invoices.csv` and `seller.csv` keep only a short reference (`asset:…`), so the file size stays small (in a test, 5 invoices went from 820 KB to 8 KB). An older invoice still prints the logo it was made with. The browser's copy of your current invoice keeps real pictures, so it does not depend on the folder.
 - **One-time clean-up** of an existing database when it is first connected (or when an older backup is restored), with safety copies and a message about the sizes.
 - If the pictures folder cannot be written, pictures simply stay inside the data (nothing is lost).
-- **`app-settings.json`** holds the default template and colours, numbering prefix and counters, language, and the backup reminder. It is rewritten shortly after any of them changes. When the database is connected, the newer of the browser's settings and the folder's settings wins; counters only go up. A broken file is ignored and rewritten.
+- **`app-settings.json`** holds the default template and colours, numbering counters, language, and the backup reminder. It is rewritten shortly after any of them changes. When the database is connected, the newer of the browser's settings and the folder's settings wins; counters only go up. A broken file is ignored and rewritten.
 
 ---
 
@@ -350,19 +349,45 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 ---
 
-## 22. Known limits and open items
+## 22. GST compliance checks and notices
 
-Fixed since the first test report: negative totals and the Hindi crash (discounts are limited and amount in words handles any value), the UTC date problem (the app uses the Indian date), the storage-full warning and logo size limit, large invoice files (pictures stored once), logo/signature injection, backup restore rollback, restore settings warning, backup date lost with browser data, and offline backup. See `TEST-REPORT.md` for the full list.
+These are the GST rules the app follows or warns about. They come from the CGST Act and Rules and the GST Council notifications as read from published and secondary sources; a chartered accountant should confirm them. The app helps; it is not a filing system.
+
+| Rule | What the app does |
+|---|---|
+| **Serial numbers, no deletion** (Rule 46) | A saved, numbered invoice or note is never deleted. It is **cancelled** (reason and note, written to its history) and can be **restored**. Only drafts and quotations can be deleted. Section 8. |
+| **Credit and debit notes** (Section 34) | Credit notes (money back, goods returned) and **debit notes** (extra amount) are made against a saved invoice, are counted in reports, the customer statement and GSTR-1, and can be cancelled and restored. An invoice with notes cannot be cancelled or saved over. Section 13. |
+| **Invoice number** (Rule 46) | At most 16 characters, only letters, numbers, / and -. The format is fixed to `INV/YY-YY/NNN` and the box is read-only, so a wrong number cannot be typed. Section 6. |
+| **Buyer details on an invoice** (Rule 46) | A GST tax invoice is not saved without the customer's name and billing address when the customer has a GSTIN, or when the total is ₹50,000 or more to a customer without a GSTIN. State comes from the place-of-supply check. The failing invoice takes no number. Section 13. |
+| **Filed months** | On the GST Return page the user ticks "I have filed this month (or quarter)". Documents dated in that period are locked against cancelling, restoring, changing or dating a note in it. Section 13. |
+| **HSN digits by turnover** (Notification 78/2020) | The app asks "Was your turnover in the last financial year above ₹5 crore?" at first-time setup (business details step) and keeps the answer on the *Invoice Details* tab; it is the same setting as the tick on the GST Return page. **No**: 4, 6 or 8 digits. **Yes**: 6 or 8 digits: the HSN hint in Item Details says so, a short code cannot be saved, old short codes show as Invalid, a GST invoice with a short HSN is not saved (the message names the item) and GSTR-1 reports it. "Yes" also allows monthly filing only. |
+| **E-invoicing (IRN)** | Not supported. When the answer above is "Yes", a yellow notice (turnover card, GST Return page, and a one-time pop-up) says plainly that GST then needs each invoice to a registered business reported to the government e-invoice portal for an IRN, that InvoiceGen cannot do it, and to use the portal or an accountant. |
+| **Composition scheme** (Sections 10, 31; Rule 49) | A fourth Tax type. The bill is a BILL OF SUPPLY with "Composition taxable person, not eligible to collect tax on supplies", no GST, GSTIN required; a sale to another state is blocked; the GST Return page says CMP-08 and GSTR-4 apply (not prepared by the app). Section 17. |
+| **Bill of supply** (Rule 49) | A No tax seller who has a GSTIN prints it with HSN/SAC and the customer's GSTIN. Section 17. |
+| **Keeping records for 72 months** (Section 36) | The Backup & Restore page and the reminder banner say records must be kept 72 months (6 years) and to keep a copy on a pen drive or cloud drive; so does the Help answer on backups. The reminder is on by default (every 7 days). Section 19. |
+| **GSTR-1 help** | Prepares the return's tables and CSV files for the GST Offline Tool and checks for problems; nothing is filed or sent. Section 16. |
+
+**Not covered (the app says so where it matters):** e-invoice IRN and QR, dynamic QR, reverse charge field on the invoice, receipt vouchers for advances, export / SEZ wording and LUT, e-way bill, GSTR-3B and 2B, CMP-08 and GSTR-4, amendments to earlier returns.
+
+**Still to confirm with a CA:** the HSN digit rule for B2C sales by sellers up to ₹5 crore (the app asks for 4 digits on every GST item, which may be stricter than the law); the proviso that lets small sellers leave the digit count off the invoice; the e-invoicing turnover test (it applies once turnover has gone above the limit in any year since 2017-18); credit and debit notes for composition sellers; the wording and the inter-state block for composition sellers.
+
+---
+
+## 23. Known limits and open items
+
+Fixed since the first test report: formulas in exported CSV cells (cells starting with `=`, `+`, `-` or `@` get a leading apostrophe), negative totals and the Hindi crash (discounts are limited and amount in words handles any value), the UTC date problem (the app uses the Indian date), the storage-full warning and logo size limit, large invoice files (pictures stored once), logo/signature injection, backup restore rollback, restore settings warning, backup date lost with browser data, and offline backup. See `TEST-REPORT.md` for the full list.
 
 Still open (from the test report):
 - One bad row in `invoices.csv` can block the whole database from connecting.
 - Each save rewrites the whole CSV file from memory, so a second browser tab or Excel editing the same files can be overwritten.
-- Exported CSV cells that start with `=`, `+`, `-` or `@` are written as they are (formula risk in Excel).
 - Quotations use their own fixed series, `QTN/YY-YY/NNN`.
 - A blank ₹0 invoice can be saved; the "Page 1 / 1" footer is fixed text; the Minimal template prints on 2 pages where others print on 1 for a few items.
 - Very large catalogues (thousands of items) make the invoice sheet heavy.
 - Some long messages and pop-up dialogs stay in English when the language is Hindi.
-- Needs a Chromium browser (Chrome or Edge) for folder access; no user login or multi-user access; one browser profile and one CSV folder per business.
+- Needs a Chromium browser (Chrome or Edge) for folder access; no user login or multi-user access; one browser profile and one CSV folder per business. (Planned, not built: sign-in and subscription, with the business data staying on the user's computer or in their own Google Drive.)
+- Not built, on the list: reverse charge field, receipt voucher for advances, export / SEZ wording, extra charges (freight, packing), taxes and fees report, farmer bill, GSTR-3B / 2B help, e-way bill.
+- The GST rules in section 22 were taken from published notifications and secondary sources. A chartered accountant should confirm them before real users rely on the app. The GSTR-1 files have not been tried in the real GST Offline Tool.
+- Testing so far was done in headless Chrome and on screen sizes, not on a real phone or printer (see `TEST-REPORT.md`).
 - Expenses are recorded as paid; there is no list of unpaid bills for expenses.
 - Profit & loss uses today's purchase price from Item Details for the cost of goods sold, not the price on the day each item was bought.
 - GST to pay is a guide for the GST return, not a filed return: it does not apply the IGST-first order of using credit, reverse charge or other adjustments.

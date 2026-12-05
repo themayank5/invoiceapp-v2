@@ -425,6 +425,14 @@ const HI = {
   'Invoice numbers are made automatically and cannot be changed': 'चालान संख्या अपने आप बनती है और बदली नहीं जा सकती',
   'E-invoicing is not covered.': 'ई-इनवॉइसिंग इस ऐप में नहीं है।',
   'Above ₹5 crore, GST needs e-invoicing: each invoice to a registered business must be reported to the government e-invoice portal to get an IRN. InvoiceGen cannot do this. Use the government e-invoice portal or your accountant, and do not rely on InvoiceGen invoices alone.': '₹5 करोड़ से ऊपर GST में ई-इनवॉइसिंग ज़रूरी है: पंजीकृत व्यवसाय को दिए हर चालान की जानकारी सरकारी ई-इनवॉइस पोर्टल पर देकर IRN लेना होता है। InvoiceGen यह नहीं कर सकता। सरकारी ई-इनवॉइस पोर्टल या अपने अकाउंटेंट की मदद लें, और केवल InvoiceGen के चालान पर भरोसा न करें।',
+  'Composition scheme: a bill of supply with no GST': 'कंपोज़िशन योजना: बिना GST का आपूर्ति बिल',
+  'Composition scheme': 'कंपोज़िशन योजना',
+  'Composition taxable person, not eligible to collect tax on supplies': 'कंपोज़िशन कर योग्य व्यक्ति, आपूर्ति पर कर वसूलने के लिए पात्र नहीं',
+  'BILL OF SUPPLY': 'आपूर्ति बिल',
+  'A composition scheme seller has a GSTIN. Enter it, or choose another tax type.': 'कंपोज़िशन योजना वाले विक्रेता के पास GSTIN होता है। उसे भरें, या दूसरा कर प्रकार चुनें।',
+  'Your bill is printed as a Bill of Supply with the line "Composition taxable person, not eligible to collect tax on supplies". You cannot charge GST or sell to another state.': 'आपका बिल आपूर्ति बिल के रूप में छपता है, जिस पर यह पंक्ति होती है: "कंपोज़िशन कर योग्य व्यक्ति, आपूर्ति पर कर वसूलने के लिए पात्र नहीं"। आप GST नहीं लगा सकते और दूसरे राज्य में नहीं बेच सकते।',
+  'You are a composition scheme seller.': 'आप कंपोज़िशन योजना के विक्रेता हैं।',
+  'You do not file GSTR-1. You pay a small tax on your turnover with form CMP-08 each quarter and file GSTR-4 each year. InvoiceGen prepares only GSTR-1, so the pages below do not apply to your bills.': 'आप GSTR-1 नहीं भरते। आप हर तिमाही फ़ॉर्म CMP-08 से अपने टर्नओवर पर छोटा कर देते हैं और हर साल GSTR-4 भरते हैं। InvoiceGen केवल GSTR-1 बनाता है, इसलिए नीचे के पेज आपके बिलों पर लागू नहीं होते।',
   "Last year's turnover": 'पिछले साल का टर्नओवर',
   'Was your turnover in the last financial year (April to March) above ₹5 crore? If it was, GST needs a 6-digit HSN code on your items (4 digits are enough up to ₹5 crore), and you file GSTR-1 every month. A new business can give its expected turnover.': 'क्या पिछले वित्त वर्ष (अप्रैल से मार्च) में आपका टर्नओवर ₹5 करोड़ से ऊपर था? यदि हाँ, तो GST में आपके सामान पर 6 अंक का HSN कोड चाहिए (₹5 करोड़ तक 4 अंक काफ़ी हैं), और GSTR-1 हर महीने भरना होता है। नया व्यवसाय अपना अनुमानित टर्नओवर बता सकता है।',
   'No, ₹5 crore or less': 'नहीं, ₹5 करोड़ या कम',
@@ -475,6 +483,7 @@ const HI = {
 
 /* Patterns for text that contains numbers or names. */
 const HI_PATTERNS = [
+  [/^You are a composition scheme seller, so you cannot sell to another state\. The place of supply is (.+), but your state is (.+)\. (Change the place of supply, or use a different seller\. The invoice was not saved|The invoice cannot be saved like this)\.$/, m => `आप कंपोज़िशन योजना के विक्रेता हैं, इसलिए दूसरे राज्य में नहीं बेच सकते। आपूर्ति का स्थान ${m[1]} है, पर आपका राज्य ${m[2]} है। ${m[3].startsWith('Change') ? 'आपूर्ति का स्थान बदलें, या दूसरा विक्रेता चुनें। चालान सहेजा नहीं गया।' : 'चालान ऐसे सहेजा नहीं जा सकता।'}`],
   [/^Time to back up: your last backup was (\d+) days ago\. Your CSV files are your only copy of your data\. GST law needs records kept for 72 months \(6 years\)\.$/, m => `बैकअप का समय: आपका पिछला बैकअप ${m[1]} दिन पहले का है। आपकी CSV फ़ाइलें ही आपके डेटा की एकमात्र प्रति हैं। GST कानून के अनुसार रिकॉर्ड 72 महीने (6 साल) रखने होते हैं।`],
   [/^Item (\d+) \((.+)\) (has HSN\/SAC (.+), which is too short|has no HSN\/SAC code)\. Your yearly turnover is above ₹5 crore, so GST needs at least 6 digits\. Correct it in Item Details, or type a 6-digit code on the invoice\. The invoice was not saved\.$/, m => `सामान ${m[1]} (${m[2]}) ${m[4] ? `का HSN/SAC ${m[4]} बहुत छोटा है` : 'पर HSN/SAC कोड नहीं है'}। आपका सालाना टर्नओवर ₹5 करोड़ से ऊपर है, इसलिए GST में कम से कम 6 अंक चाहिए। इसे सामान विवरण में सही करें, या चालान पर 6 अंक का कोड लिखें। चालान सहेजा नहीं गया।`],
   [/^Invoice number (.+) is (\d+) characters long\. GST allows at most 16 characters\. Shorten the number or its prefix\. The invoice was not saved\.$/, m => `चालान संख्या ${m[1]} में ${m[2]} अक्षर हैं। GST में अधिकतम 16 अक्षर चलते हैं। संख्या या उसका प्रीफ़िक्स छोटा करें। चालान सहेजा नहीं गया।`],

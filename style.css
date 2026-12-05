@@ -9763,3 +9763,7 @@ tr.row-cancelled .invoice-number-cell s, tr.row-cancelled td s { text-decoration
 
 /* e-invoicing notice (turnover above ₹5 crore) */
 .einvoice-warning { margin-top: 10px; padding: 10px 12px; border: 1px solid #f59e0b; border-left-width: 4px; border-radius: 8px; background: #fffbeb; color: #78350f; font-size: 13px; line-height: 1.5; }
+
+/* composition scheme wording on the bill */
+.composition-note { margin: 0 0 8px; padding: 6px 10px; border: 1px solid currentColor; border-radius: 4px; font-size: 12px; font-weight: 700; text-align: center; line-height: 1.4; }
+.rc-center.composition-note { border: 0; padding: 4px 0; font-size: 11px; }

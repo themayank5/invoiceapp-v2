@@ -19,13 +19,20 @@ const GST_RATES = [0, 5, 18, 40];
 const LEGACY_GST_RATES = [12, 28];
 const KNOWN_GST_RATES = [...GST_RATES, ...LEGACY_GST_RATES].sort((a, b) => a - b);
 // The seller's tax type: 'gst' (a tax invoice, the default), 'none' (a plain bill) or 'own' (a named fee, for example a mandi fee).
-const TAX_MODES = [['gst', 'GST: a tax invoice with GSTIN, HSN and GST'], ['none', 'No tax: a plain bill or bill of supply'], ['own', 'My own tax or fee, for example a mandi fee']];
-const taxModeOf = seller => (seller && (seller.taxMode === 'none' || seller.taxMode === 'own') ? seller.taxMode : 'gst');
+const TAX_MODES = [['gst', 'GST: a tax invoice with GSTIN, HSN and GST'], ['none', 'No tax: a plain bill or bill of supply'], ['composition', 'Composition scheme: a bill of supply with no GST'], ['own', 'My own tax or fee, for example a mandi fee']];
+// A composition scheme seller is stored as 'composition' but works like a No tax seller everywhere (a bill of supply, no GST, no GSTR-1),
+// plus the required wording on the bill and no sales to another state.
+const isComposition = seller => Boolean(seller) && seller.taxMode === 'composition';
+const taxModeOf = seller => (seller && (seller.taxMode === 'none' || seller.taxMode === 'composition' || seller.taxMode === 'own') ? (seller.taxMode === 'composition' ? 'none' : seller.taxMode) : 'gst');
+const taxModeRaw = seller => (isComposition(seller) ? 'composition' : taxModeOf(seller));
+const COMPOSITION_WORDING = 'Composition taxable person, not eligible to collect tax on supplies';
+// the stop message for a sale to another state, shared by the save check and the warning on the invoice
+const compositionInterstate = state => (isComposition(state?.seller) && state.seller.state && state.meta?.pos && state.seller.state !== state.meta.pos ? state.meta.pos : '');
 // Whether the seller's GSTIN is printed: on GST invoices unless switched off; on a bill of supply (No tax) whenever the seller has one,
 // because a registered seller's bill of supply must carry it (CGST Rule 49). Never on a bill with your own fee.
 const sellerGstinShown = seller => Boolean(seller?.gstin) && (taxModeOf(seller) === 'none' || (taxModeOf(seller) === 'gst' && seller.showGstin !== false));
 const taxNameOf = seller => String(seller?.taxName || '').trim() || 'Fee';
-const billTitleOf = seller => String(seller?.billTitle || '').trim() || 'BILL';
+const billTitleOf = seller => (isComposition(seller) ? 'BILL OF SUPPLY' : String(seller?.billTitle || '').trim() || 'BILL');
 const invoiceTaxMode = () => taxModeOf(S.seller);                                          // the invoice on the sheet
 const businessTaxMode = () => taxModeOf((archivePreviewOriginalState || S).seller);       // the business using the app (not an invoice being viewed)
 const itemFeeOf = v => { const n = Number(String(v ?? '').trim().replace('%', '')); return Number.isFinite(n) && n > 0 && n <= 100 ? Math.round(n * 100) / 100 : 0; };
@@ -336,6 +343,8 @@ function invoiceSaveProblem(state = S, docWord = 'invoice') {
   if (!items.some(item => String(item.name || '').trim())) return `Add at least one item to the ${docWord}.`;
   const index = items.findIndex(item => String(item.name || '').trim() && !(+item.qty > 0));
   if (index >= 0) return `Item ${index + 1} (${String(items[index].name).trim()}) has no quantity. Enter a quantity above zero, or delete the row.`;
+  // A composition scheme seller cannot make a sale to another state (CGST Act Section 10(2)(b)).
+  if (docWord === 'invoice' && compositionInterstate(state)) return `You are a composition scheme seller, so you cannot sell to another state. The place of supply is ${stName(state.meta.pos)}, but your state is ${stName(state.seller.state)}. Change the place of supply, or use a different seller.`;
   // GST tax invoice only (Rule 46): the invoice number, and the buyer's details on a large sale
   if (docWord === 'invoice' && taxModeOf(state.seller) === 'gst') {
     const no = String(state.meta.no || '').trim() || (numbering.auto ? nextInvoiceNumber(date) : '');
@@ -1348,7 +1357,7 @@ function profileMatchesCurrent(kind, profile) {
       ? ['bank', 'acc', 'ifsc', 'branch', 'upi', 'qrAmt']
       : [];
   if (kind === 'terms') return JSON.stringify(profile.terms) === JSON.stringify(current.terms || []);
-  if (kind === 'seller' && (profileShowGstin(profile.showGstin) !== profileShowGstin(current.showGstin) || taxModeOf(profile) !== taxModeOf(current))) return false;
+  if (kind === 'seller' && (profileShowGstin(profile.showGstin) !== profileShowGstin(current.showGstin) || taxModeRaw(profile) !== taxModeRaw(current))) return false;
   return fields.every(field => (field === 'logo' ? sameImage(profile.logo, current.logo) : String(profile[field] ?? '') === String(current[field] ?? '')));
 }
 
@@ -1371,16 +1380,18 @@ function profileFields(kind) {
 
 // true unless the profile says no (a missing value, as in older files, means show)
 const profileShowGstin = v => v === undefined || v === null || v === '' ? true : !(v === false || /^(false|no|n|0|hide|hidden)$/i.test(String(v).trim()));
-const taxModeSelectHTML = value => `<label class="customer-drawer-field profile-drawer-wide" data-field="taxMode">Tax type<select class="form-select" name="taxMode" data-taxmode-select>${TAX_MODES.map(([v, l]) => `<option value="${v}" ${v === taxModeOf({ taxMode: value }) ? 'selected' : ''}>${l}</option>`).join('')}</select><small class="form-text" data-taxmode-hint ${taxModeOf({ taxMode: value }) === 'none' ? '' : 'hidden'}>If you enter a GSTIN above, it is printed on the bill together with the HSN/SAC codes and your customer\'s GSTIN: a GST-registered seller\'s bill of supply must show them.</small></label>`;
+const taxModeSelectHTML = value => `<label class="customer-drawer-field profile-drawer-wide" data-field="taxMode">Tax type<select class="form-select" name="taxMode" data-taxmode-select>${TAX_MODES.map(([v, l]) => `<option value="${v}" ${v === taxModeRaw({ taxMode: value }) ? 'selected' : ''}>${l}</option>`).join('')}</select><small class="form-text" data-taxmode-comp-hint ${taxModeRaw({ taxMode: value }) === 'composition' ? '' : 'hidden'}>Your bill is printed as a Bill of Supply with the line "${COMPOSITION_WORDING}". You cannot charge GST or sell to another state.</small><small class="form-text" data-taxmode-hint ${['none', 'composition'].includes(taxModeRaw({ taxMode: value })) ? '' : 'hidden'}>If you enter a GSTIN above, it is printed on the bill together with the HSN/SAC codes and your customer\'s GSTIN: a GST-registered seller\'s bill of supply must show them.</small></label>`;
 // The coloured label under a seller's name in the Seller Info list: its tax type.
-const profileTaxBadgeHTML = profile => { const mode = taxModeOf(profile); return `<div><span class="tax-badge is-${mode}">${mode === 'gst' ? 'GST' : mode === 'none' ? 'No tax (plain bill)' : `Own tax: ${esc(profile.taxName)}`}</span></div>`; };
-const taxFieldHidden = (key, mode) => (key === 'taxName' ? mode !== 'own' : key === 'billTitle' ? mode === 'gst' : key === 'showGstin' ? mode !== 'gst' : false);
+const profileTaxBadgeHTML = profile => { const mode = taxModeOf(profile); return `<div><span class="tax-badge is-${mode}">${mode === 'gst' ? 'GST' : isComposition(profile) ? 'Composition scheme' : mode === 'none' ? 'No tax (plain bill)' : `Own tax: ${esc(profile.taxName)}`}</span></div>`; };
+const taxFieldHidden = (key, mode) => (key === 'taxName' ? mode !== 'own' : key === 'billTitle' ? mode === 'gst' || mode === 'composition' : key === 'showGstin' ? mode !== 'gst' : false);   // mode: the raw tax type
 // Show only the fields that belong to the chosen tax type.
 function syncTaxFields(root) {
   const select = root?.querySelector?.('[data-taxmode-select]');
   if (!select) return;
   const hint = root.querySelector('[data-taxmode-hint]');
-  if (hint) hint.hidden = select.value !== 'none';
+  if (hint) hint.hidden = !['none', 'composition'].includes(select.value);
+  const compHint = root.querySelector('[data-taxmode-comp-hint]');
+  if (compHint) compHint.hidden = select.value !== 'composition';
   ['taxName', 'billTitle', 'showGstin'].forEach(key => { const el = root.querySelector(`[data-field="${key}"]`); if (el) el.hidden = taxFieldHidden(key, select.value); });
 }
 document.addEventListener('change', e => { if (e.target.matches?.('[data-taxmode-select]')) syncTaxFields(e.target.closest('form')); });
@@ -1390,7 +1401,7 @@ function normalizeProfile(kind, values) {
   if (kind === 'seller') return {
     name: String(values.name || '').trim(), gstin: String(values.gstin || '').trim(),
     showGstin: profileShowGstin(values.showGstin),             // false = the GSTIN is left off the invoice
-    taxMode: taxModeOf(values),                                  // 'gst' (default), 'none' or 'own'
+    taxMode: taxModeRaw(values),                                 // 'gst' (default), 'none', 'composition' or 'own'
     taxName: String(values.taxName || '').trim(),                // the name of your own tax or fee
     billTitle: String(values.billTitle || '').trim(),            // the title printed on a bill (none / own)
     addr: String(values.addr || '').trim(), mobile: String(values.mobile || '').trim(),
@@ -4954,7 +4965,7 @@ function save() {
         : ['set_name', 'term'];
     const rows = [];
     profiles.forEach(profile => {
-      if (kind === 'seller') rows.push([profile.name, profile.gstin, profile.addr, profile.mobile, profile.email, profile.state, profile.logo || '', profile.sig || '', profile.signName || '', profile.showGstin === false ? 'false' : 'true', taxModeOf(profile), profile.taxName || '', profile.billTitle || '']);
+      if (kind === 'seller') rows.push([profile.name, profile.gstin, profile.addr, profile.mobile, profile.email, profile.state, profile.logo || '', profile.sig || '', profile.signName || '', profile.showGstin === false ? 'false' : 'true', taxModeRaw(profile), profile.taxName || '', profile.billTitle || '']);
       else if (kind === 'bank') rows.push([profile.bank, profile.acc, profile.ifsc, profile.branch, profile.upi, profile.qrAmt ? 'true' : 'false']);
       else profile.terms.forEach(term => rows.push([profile.profileName, term]));
     });
@@ -5303,6 +5314,7 @@ function save() {
     if (kind === 'seller') {
       if (!profile.name || !profile.addr) return 'Business name and address are required.';
       if (taxModeOf(profile) === 'own' && !profile.taxName) return 'Enter the name of your tax or fee, for example Mandi fee.';
+      if (forForm && isComposition(profile) && !profile.gstin) return 'A composition scheme seller has a GSTIN. Enter it, or choose another tax type.';
       if (forForm) { const problem = sellerDetailsProblem(profile); if (problem) return problem; }   // the same phone / email checks as every other form
       if (profile.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) return 'Enter a valid business email address.';
       if (profile.gstin && !GST_RE.test(profile.gstin.toUpperCase())) return 'Enter a valid GSTIN or leave it blank.';
@@ -6252,6 +6264,7 @@ function sheetHTML(label) {
   const quote = isQuotation();
   const creditNote = S.docType === 'creditnote' ? (S.creditNote || {}) : S.docType === 'debitnote' ? (S.debitNote || {}) : null;   // a credit or a debit note
   const noteWord = S.docType === 'debitnote' ? 'Debit Note' : 'Credit Note';
+  const compNote = isComposition(s) && !quote ? `<div class="composition-note">${L(COMPOSITION_WORDING)}</div>` : '';
   const docTitle = creditNote ? L(noteWord.toUpperCase()) : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE');
   if (quote) label = '';
   const numberText = archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no);   // a draft has no number yet
@@ -6457,6 +6470,7 @@ function sheetHTML(label) {
       ${watermark ? `<div class="inv-watermark ${watermark.cls}" aria-hidden="true">${watermark.text}</div>` : ''}
       <div class="rc-center rc-seller"><b class="rc-name">${esc(s.name)}</b>
         ${s.addr ? `<div>${ml(s.addr)}</div>` : ''}${s.mobile ? `<div>${L('Mobile:')} ${esc(s.mobile)}</div>` : ''}${sellerGstinShown(s) ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div>
+      ${isComposition(s) && !quote ? `<div class="rc-center composition-note">${L(COMPOSITION_WORDING)}</div>` : ''}
       <div class="rc-center rc-title">${S.docType === 'creditnote' ? L('CREDIT NOTE') : S.docType === 'debitnote' ? L('DEBIT NOTE') : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE')}</div>
       <div class="rc-block">${S.docType === 'creditnote' || S.docType === 'debitnote' ? rcLine(L('Against Invoice'), esc((S.creditNote || S.debitNote)?.against || '')) : ''}${rcLine(S.docType === 'creditnote' ? L('Credit Note No') : S.docType === 'debitnote' ? L('Debit Note No') : quote ? L('Quotation No') : L(nonGst ? 'Bill No' : 'Invoice No'), archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no))}${rcLine(L('Date'), esc(dt(m.date)))}${m.pos && !nonGst ? rcLine(L('Place of Supply'), esc(stName(m.pos))) : ''}</div>
       ${rcCustomer}
@@ -6482,6 +6496,7 @@ function sheetHTML(label) {
   ${watermark ? `<div class="inv-watermark ${watermark.cls}" aria-hidden="true">${watermark.text}</div>` : ''}
   ${topHTML}
   <div class="sec items-section">
+  ${compNote}
   <table class="items"><thead style="background: #e3e3e385;"><tr><th>#</th><th class="text-start">${L('Item')}</th><th class="text-start">${L('HSN/SAC')}</th><th class="text-start">${L('Rate')}</th><th class="no-print text-start">Qty</th><th class="print-only-th">${L('Qty')}</th><th class="text-start">${L('Value')}</th><th class="no-print text-start">${taxMode === 'own' ? esc(feeName) + ' %' : 'GST %'}</th><th class="text-start">${taxMode === 'own' ? esc(feeName) : L('Tax Amount')}</th><th class="text-end">${taxMode === 'none' ? L('Amount') : L('Total Amount')}</th><th class="no-print">Delete</th></tr></thead>
   <tbody>${C.rows.map((r, i) => {
     const quantityUnit = QUANTITY_UNITS.includes(S.items[i].unit) ? S.items[i].unit : 'Nos';
@@ -6560,6 +6575,7 @@ ${S.items[i].custom ? `      <div class="item-picker-wrap no-print is-custom">
   </table>
   ${C.rows.some(r => r.capped) ? `<div class="no-print discount-warning" role="alert">${C.rows.map((r, i) => r.capped ? i + 1 : 0).filter(Boolean).map(n => `Discount on item ${n} is more than its amount, so it was limited to the amount.`).join(' ')}</div>` : ''}
   ${C.discountCapped ? '<div class="no-print discount-warning" role="alert">The invoice discount is more than the amount, so it was limited to the amount.</div>' : ''}
+  ${compositionInterstate(S) ? `<div class="no-print discount-warning" role="alert">You are a composition scheme seller, so you cannot sell to another state. The place of supply is ${esc(stName(S.meta.pos))}, but your state is ${esc(stName(S.seller.state))}. The invoice cannot be saved like this.</div>` : ''}
   ${missingHsn.length ? `<div class="no-print discount-warning" role="alert">HSN/SAC is missing on item${missingHsn.length === 1 ? '' : 's'} ${missingHsn.join(', ')}. A bill of supply from a GST-registered seller should show it. Add it in Item Details.</div>` : ''}
   <div class="no-print items-footer"><button class="inline-add-row" data-addrow="1">Add Row <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
             <path fill-rule="evenodd"
@@ -6969,7 +6985,7 @@ function openProfileDrawer(kind, index) {
     const value = profile[key];
     if (type === 'taxmode') return taxModeSelectHTML(value);
     if (type === 'checkbox') {
-      return `<div class="form-check mb-3 profile-drawer-check ${key === 'showGstin' ? 'profile-drawer-wide' : ''}" data-field="${key}" ${taxFieldHidden(key, taxModeOf(profile)) ? 'hidden' : ''}><input class="form-check-input" id="profileDrawer-${key}" type="checkbox" name="${key}" ${value ? 'checked' : ''}><label class="form-check-label" for="profileDrawer-${key}">${profileCheckLabel(key, label)}</label></div>`;
+      return `<div class="form-check mb-3 profile-drawer-check ${key === 'showGstin' ? 'profile-drawer-wide' : ''}" data-field="${key}" ${taxFieldHidden(key, taxModeRaw(profile)) ? 'hidden' : ''}><input class="form-check-input" id="profileDrawer-${key}" type="checkbox" name="${key}" ${value ? 'checked' : ''}><label class="form-check-label" for="profileDrawer-${key}">${profileCheckLabel(key, label)}</label></div>`;
     }
     if (type === 'state') {
       return `<label class="customer-drawer-field" data-field="${key}">${esc(label)}<select class="form-select" name="${key}" ${required ? 'required' : ''}>${stateOpts(value)}</select></label>`;

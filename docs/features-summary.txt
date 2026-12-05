@@ -27,13 +27,15 @@ All data stays on your own computer, in CSV files in a folder you choose.
 - Paper sizes A4 to 58 mm receipts, number of copies, Original / Duplicate labels
 - Print, save as PDF, share on WhatsApp
 - Save as draft; Save & Print
-- Invoice numbers by financial year (INV/26-27/001, QTN/26-27/001), kept per data folder, never reused
+- Invoice numbers by financial year (INV/26-27/001, QTN/26-27/001): fixed format, read-only, never reused or skipped
 - Amount in words, tax breakdown, stock limit (cannot sell more than in stock)
 
 
 3. BUSINESS SETUP
 -----------------
 - Several seller profiles, each with its own logo and signature
+- Tax type for each seller: GST, No tax (plain bill or bill of supply), Composition scheme, or your own tax or fee (for example a mandi fee)
+- "Last year's turnover" question (above Rs 5 crore or not) at setup, also on the Invoice Details tab
 - Bank & UPI profiles, sets of terms and conditions
 - Add / Edit in drawers from the right; CSV import inside the drawer
 - Invoice templates page; invoice details and numbering settings
@@ -62,7 +64,8 @@ All data stays on your own computer, in CSV files in a folder you choose.
 -----------------------------
 - GSTIN: format, state code and check character; "May be wrong" + Verify on the GST portal
 - GSTIN state must match the seller state
-- HSN/SAC: 4, 6 or 8 digits; link to the official GST HSN/SAC search
+- HSN/SAC: 4, 6 or 8 digits (6 or 8 when turnover is above Rs 5 crore); link to the official GST HSN/SAC search
+- GST invoice is not saved with a wrong invoice number or missing buyer details (Rule 46)
 - Phone numbers: letters cannot be typed; 10-digit Indian number (or with country code)
 - Email addresses: must look like name@example.com
 - IFSC, account number and UPI ID checks
@@ -71,10 +74,11 @@ All data stays on your own computer, in CSV files in a folder you choose.
 
 7. VIEW ALL INVOICES
 --------------------
-- Tabs: Saved invoices, Draft invoices, Quotations, Credit notes (newest first)
+- Tabs: Saved invoices, Draft invoices, Quotations, Credit notes, Debit notes (newest first)
 - Payment column (Paid / Part paid / Not paid) with Due soon / Overdue tags, sortable, with a status filter
 - Summary cards (total invoiced, this month, average, money owed), period filter, search
-- View, edit, share, delete; open a quotation or convert it to an invoice
+- View, Cancel / Restore, Share; a saved invoice is never deleted (only drafts and quotations are); cancelled rows look cancelled
+- Open a quotation or convert it to an invoice
 
 
 8. PAYMENTS AND STATEMENTS
@@ -88,9 +92,11 @@ All data stays on your own computer, in CSV files in a folder you choose.
 9. CREDIT NOTES AND CANCELLED INVOICES
 --------------------------------------
 - Credit note (CN/26-27/001) against a saved invoice: goods returned, rate difference or other adjustment
+- Debit note (DN/26-27/001) to add to an invoice: rate too low or an item not billed
 - Returned goods go back into stock; money refunded or kept as the customer's credit
 - Customer credit is offered on the customer's next invoice
-- Cancel an invoice (kept with a Cancelled stamp, stock comes back), restore it
+- Cancel an invoice or a note with a reason (kept with a Cancelled stamp, stock comes back), restore it; the reason and date are kept
+- A month marked "filed" on the GST Return page is locked against changes
 
 
 10. PURCHASES AND SUPPLIERS
@@ -123,6 +129,7 @@ All data stays on your own computer, in CSV files in a folder you choose.
 - GST to pay: GST collected - GST credit on purchases and expenses, by month and by CGST / SGST / IGST
 - GST by rate, profit by item, day book, party-wise totals, receivables (who owes and how late)
 - Every report downloads as CSV, Excel or PDF
+- GST Return page: GSTR-1 help with problem checks and CSV files for the GST Offline Tool (nothing is filed)
 
 
 13. DATA SAFETY
@@ -130,6 +137,7 @@ All data stays on your own computer, in CSV files in a folder you choose.
 - Trash: deleted invoices, customers and items kept for 30 days; Undo, Restore all, Empty all
 - Restored records go back to their original position
 - Backup & Restore as one ZIP (all data files, including purchases and expenses), with a backup reminder
+- Reminder that GST law needs records kept for 72 months (6 years)
 - Settings saved in the data folder (app-settings.json); pictures saved in the folder's images/
 
 
@@ -138,3 +146,14 @@ All data stays on your own computer, in CSV files in a folder you choose.
 - English and Hindi (whole app and the printed invoice labels)
 - Phone layout: cards instead of tables, folding sections, total bar at the bottom
 - Works offline after the first visit
+
+
+15. GST RULES THE APP FOLLOWS
+-----------------------------
+- Saved invoices are cancelled, never deleted; corrections use credit and debit notes
+- Fixed invoice number format of at most 16 characters; buyer name and address on larger or registered sales
+- 6-digit HSN when last year's turnover was above Rs 5 crore
+- Composition scheme sellers: bill of supply with the required line, no GST, no sale to another state
+- Plain notice when turnover is above Rs 5 crore: e-invoicing is needed and the app cannot do it
+- Not covered: e-invoice IRN, e-way bill, reverse charge field, receipt vouchers, GSTR-3B / 2B, CMP-08 / GSTR-4
+- A chartered accountant should confirm these rules before real users rely on them

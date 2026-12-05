@@ -40,7 +40,8 @@ The layout also fits phones: see "Using it on a phone" below.
 - **Expenses**: rent, electricity, salaries, transport and other running costs, by category. An expense with a GST
   bill and the supplier's GSTIN counts as GST credit.
 - **Bills without GST**: in Seller Info choose a **Tax type** for each seller: GST (the default), **No tax** (a plain bill or
-  bill of supply) or **My own tax or fee** (for example a mandi fee, as a % per item). The title, columns and totals of
+  bill of supply), **Composition scheme** (a bill of supply that says "Composition taxable person, not eligible to collect
+  tax on supplies"; needs a GSTIN; sales to another state are blocked) or **My own tax or fee** (for example a mandi fee, as a % per item). The title, columns and totals of
   the bill follow it; the GST reports and GSTR-1 stay for GST sellers. Units include Quintal, Crate, Bag and Bunch.
 - **Invoice numbers per data folder**: each folder continues from its own last number (a new business starts at 001).
 - **Reports**: sales by customer, item and month with a revenue chart; **Profit & loss** (sales − cost of the goods
@@ -95,11 +96,11 @@ The sample folder holds made-up data so every feature has something to show:
 
 - 5 customers and 21 items (some on low stock, one with no purchase price), including six vegetable and fruit items in
   Quintal, Kg, Crate and Bunch that carry a made-up fee %
-- a sample business, **Sunrise Traders**, with a logo, a signature, bank and UPI details, and terms, and 6 more sellers
+- a sample business, **Sunrise Traders**, with a logo, a signature, bank and UPI details, and terms, and 7 more sellers
   on every tax type: Ocean Mart (GST); Green Valley Foods ("Market fee"), Metro Supplies ("Handling fee") and **Sabji Mandi
   Traders** ("Mandi fee") on their own tax; Lotus Enterprises (BILL OF SUPPLY) and **Fresh Fruit Cart** (CASH MEMO) with no
-  tax. Press **Use** on a seller in Seller Info to see the invoice, the items and the reports change
-- 7 saved invoices (5 with GST, one own-tax bill, one no-tax bill), 2 quotations and 2 drafts dated June to November 2026, plus examples of corrections: a credit note, a debit note, a credit note that was cancelled and a duplicate invoice that was cancelled
+  tax; **Bharat Kirana Store** (Lucknow) is on the composition scheme. Press **Use** on a seller in Seller Info to see the invoice, the items and the reports change
+- 8 saved invoices (5 with GST, one own-tax bill, one no-tax bill, one composition bill of supply), 2 quotations and 2 drafts dated June to November 2026, plus examples of corrections: a credit note, a debit note, a credit note that was cancelled and a duplicate invoice that was cancelled
   (choose **All time** in Reports), with Paid and Not paid stamps, CGST/SGST and IGST, a discount and a round-off, and the
   payments received (one invoice part paid)
 - 6 suppliers and 7 purchase bills (one part paid and overdue, one not paid), and 5 challans from Bright Electricals:

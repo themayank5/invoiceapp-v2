@@ -74,6 +74,28 @@ Status key: **Confirmed** = reproduced by a test. **Code** = found by reading th
 
 ---
 
+## Update: 4 to 5 December 2026
+
+Everything below was tested in headless Chrome with the app's own sample data (loaded from the sample ZIP into a temporary folder), clicking through the real pages. Nothing here was tested on a real phone, a real printer or in the GST Offline Tool.
+
+Checked and working:
+- **Cancel instead of delete**: a saved invoice cannot be deleted; cancel asks a reason and note; restore works; a cancelled row looks cancelled; the testing-only delete button shows only while the test tools are on.
+- **Debit notes and cancelling notes**: they reach reports, the customer statement and GSTR-1; a cancelled note counts nowhere and its stock is taken back; an invoice with notes cannot be cancelled.
+- **Filed months**: cancelling, restoring and dating a note in a filed month are refused with a message. Not tested separately: saving over a saved invoice in a filed month (the credit-note rule stops it first).
+- **Rule 46 save check**: 7 cases (17-character number, bad character, large sale with no name or address, name only, name and address, small sale, registered buyer with no address); a seller on its own tax is not checked; the Hindi message works.
+- **Fixed invoice numbering**: old saved numbering settings are ignored; the numbering box has no inputs; the number field is read-only; a new invoice gets the next number.
+- **HSN by turnover**: with "No" a 4-digit item and invoice save; with "Yes" a 4-digit item is refused, a 6-digit item saves, an invoice with a 4-digit HSN is refused and one with a 6-digit HSN saves; the item list flags short codes; the GST Return tick follows the same answer; the first-time setup page shows the question; Hindi and a 390 px screen are fine. The sample data now has 6-digit codes.
+- **E-invoicing notice**: shown only for "Yes", in the turnover card, on the GST Return page and as a one-time pop-up; Hindi and phone width are fine.
+- **72-month backup note and reminder**: banner text for "never backed up" and "12 days ago", the new card, the Hindi text and phone width.
+- **Composition scheme**: tax type list, hints, GSTIN required, saved to `seller.csv`, BILL OF SUPPLY with the required line, no GST, GSTR-1 left out, GST Return note, same-state save, other-state sale blocked with a warning and a message (also in Hindi); the sample seller and bill load correctly.
+- No JavaScript errors in any of these runs.
+
+Found and fixed while testing: a name clash that stopped a whole script from loading (`DN_REASONS`), a restore button that wrapped on phones, a GSTR-1 error caused by a credit note dated in another month than its invoice, and a debit note on a 0% line that carried no GST.
+
+Open: a CA review of the rules (see `FEATURES.md`, section 22); trying the GSTR-1 files in the real GST Offline Tool; testing on a real phone and printer.
+
+---
+
 ## Suggested fix order
 
 1. H1 (negative totals and the Hindi crash), H3 (Indian date), H5 (storage warning and logo size limit).

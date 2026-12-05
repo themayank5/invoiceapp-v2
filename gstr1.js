@@ -508,9 +508,11 @@ function gstrBodyHTML() { return (GSTR_TABS.find(([key]) => key === gstrTab) || 
 function gstrPageFor(sec) {
   if (sec !== 'gstr') return null;
   const warn = invoiceCsvHandle ? '' : '<div class="alert alert-warning" role="status">Connect Database to load your saved invoices.</div>';
+  const compositionNote = (typeof isComposition === 'function' && isComposition(S.seller))
+    ? '<div class="alert alert-info" role="note"><strong>You are a composition scheme seller.</strong> You do not file GSTR-1. You pay a small tax on your turnover with form CMP-08 each quarter and file GSTR-4 each year. InvoiceGen prepares only GSTR-1, so the pages below do not apply to your bills.</div>' : '';
   return {
     title: 'GST Return', intro: 'Prepare your GST returns from your saved invoices. Nothing is sent anywhere.',
-    html: `${warn}<div class="archive-tabs gstr-tabs" role="tablist" aria-label="GST returns">${GSTR_TABS.map(([key, name]) => `<button type="button" class="archive-tab ${gstrTab === key ? 'is-active' : ''}" role="tab" aria-selected="${gstrTab === key}" data-gstr-tab="${key}">${name}</button>`).join('')}</div>
+    html: `${warn}${compositionNote}<div class="archive-tabs gstr-tabs" role="tablist" aria-label="GST returns">${GSTR_TABS.map(([key, name]) => `<button type="button" class="archive-tab ${gstrTab === key ? 'is-active' : ''}" role="tab" aria-selected="${gstrTab === key}" data-gstr-tab="${key}">${name}</button>`).join('')}</div>
       <div id="gstrBody">${gstrBodyHTML()}</div>`
   };
 }
