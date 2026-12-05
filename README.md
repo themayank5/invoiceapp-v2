@@ -99,7 +99,7 @@ The sample folder holds made-up data so every feature has something to show:
   on every tax type: Ocean Mart (GST); Green Valley Foods ("Market fee"), Metro Supplies ("Handling fee") and **Sabji Mandi
   Traders** ("Mandi fee") on their own tax; Lotus Enterprises (BILL OF SUPPLY) and **Fresh Fruit Cart** (CASH MEMO) with no
   tax. Press **Use** on a seller in Seller Info to see the invoice, the items and the reports change
-- 7 saved invoices (5 with GST, one own-tax bill, one no-tax bill), 2 quotations and 2 drafts dated June to November 2026
+- 7 saved invoices (5 with GST, one own-tax bill, one no-tax bill), 2 quotations and 2 drafts dated June to November 2026, plus examples of corrections: a credit note, a debit note, a credit note that was cancelled and a duplicate invoice that was cancelled
   (choose **All time** in Reports), with Paid and Not paid stamps, CGST/SGST and IGST, a discount and a round-off, and the
   payments received (one invoice part paid)
 - 6 suppliers and 7 purchase bills (one part paid and overdue, one not paid), and 5 challans from Bright Electricals:
@@ -145,7 +145,7 @@ missing or invalid HSN codes, old GST rates, low stock and items not sold in 90 
 - **GSTIN**: the app checks the format, the state code and the last (check) character. A GSTIN that may be wrong shows
   **May be wrong** (hover for the reason) and **Verify ↗**, which copies the GSTIN and opens the GST portal's
   *Search Taxpayer* page to paste it into. The app cannot look up registrations itself.
-- **HSN/SAC**: must be numbers only, 4, 6 or 8 digits. A hint under the box says whether the format is right, with
+- **HSN/SAC**: must be numbers only, 4, 6 or 8 digits. If you say last financial year's turnover was above ₹5 crore (asked at setup, also on the GST Return page), it must be 6 or 8 digits, and an invoice with a shorter code is not saved. A hint under the box says whether the format is right, with
   **Check on GST portal ↗** (the official HSN/SAC search). Flagged items in the list have a **Check ↗** link.
 - **Phone numbers**: only digits, spaces, `-`, brackets and one leading `+` can be typed. An Indian number must come to
   10 digits (`+91` or a leading `0` may be added; a landline with its STD code is fine); a number with another country

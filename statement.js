@@ -49,12 +49,16 @@ function customerLedgerEntries(customerName) {
         : { kind: 'payment', date: String(p.date || date).slice(0, 10), invoiceNo: record.invoiceNo, debit: 0, credit: money2(p.amount), mode: p.mode, reference: p.reference, note: p.note }));
     }
   });
-  archivedInvoices.filter(r => r.status === 'creditnote' && stSameName(r.customerName, customerName)).forEach(cn => {
+  archivedInvoices.filter(r => r.status === 'creditnote' && !isNoteCancelled(r) && stSameName(r.customerName, customerName)).forEach(cn => {
     const date = String(cn.invoiceDate || '').slice(0, 10), info = cn.snapshot?.creditNote || {};
     entries.push({ kind: 'creditnote', date, record: cn, invoiceNo: cn.invoiceNo, against: info.against, reason: info.reasonText, debit: 0, credit: money2(cn.total) });
     if (info.refund?.amount > 0) entries.push({ kind: 'refund', date: String(info.refund.date || date).slice(0, 10), invoiceNo: cn.invoiceNo, debit: money2(info.refund.amount), credit: 0, mode: info.refund.mode, reference: info.refund.reference });
   });
-  const order = { invoice: 0, payment: 1, creditnote: 2, refund: 3, info: 4 };
+  archivedInvoices.filter(r => r.status === 'debitnote' && !isNoteCancelled(r) && stSameName(r.customerName, customerName)).forEach(dn => {
+    const date = String(dn.invoiceDate || '').slice(0, 10), info = dn.snapshot?.debitNote || {};
+    entries.push({ kind: 'debitnote', date, record: dn, invoiceNo: dn.invoiceNo, against: info.against, reason: info.reasonText, debit: money2(dn.total), credit: 0 });
+  });
+  const order = { invoice: 0, debitnote: 1, payment: 2, creditnote: 3, refund: 4, info: 5 };
   return entries.sort((a, b) => a.date.localeCompare(b.date) || order[a.kind] - order[b.kind]);
 }
 
@@ -69,7 +73,7 @@ function customerStatement(index) {
   let balance = opening;
   const rows = inPeriod.map(e => ({ ...e, balance: (balance = money2(balance + e.debit - e.credit)) }));
   const sumOf = (kind, side) => money2(inPeriod.filter(e => e.kind === kind).reduce((sum, e) => sum + e[side], 0));
-  const invoiced = sumOf('invoice', 'debit');
+  const invoiced = money2(sumOf('invoice', 'debit') + sumOf('debitnote', 'debit'));   // debit notes add to what was billed
   const received = sumOf('payment', 'credit');
   const credits = money2(sumOf('creditnote', 'credit') - sumOf('refund', 'debit'));   // credit notes, less what was refunded
   const totalDebit = money2(inPeriod.reduce((sum, e) => sum + e.debit, 0));
@@ -100,6 +104,7 @@ function statementDocHTML(st) {
       const tag = e.dueInfo.overdue ? ` <span style="display:inline-block;padding:0 6px;border-radius:9px;background:#fee2e2;color:#b91c1c;font-size:10px;font-weight:700">Overdue · ${e.dueInfo.days} day${e.dueInfo.days === 1 ? '' : 's'}</span>` : '';
       return `<b>Invoice ${esc(e.invoiceNo)}</b>${tag}${due ? `<div style="font-size:10.5px;color:#64748b">Due date ${esc(dt(due))}</div>` : ''}`;
     }
+    if (e.kind === 'debitnote') return `<b>Debit note ${esc(e.invoiceNo)}</b><div style="font-size:10.5px;color:#64748b">Against invoice ${esc(e.against || '')}${e.reason ? ` · ${esc(e.reason)}` : ''}</div>`;
     if (e.kind === 'creditnote') return `<b>Credit note ${esc(e.invoiceNo)}</b><div style="font-size:10.5px;color:#64748b">Against invoice ${esc(e.against || '')}${e.reason ? ` · ${esc(e.reason)}` : ''}</div>`;
     if (e.kind === 'info') return `<span style="color:#64748b">Customer credit of ₹${stMoney(e.amount)} used</span><div style="font-size:10.5px;color:#64748b">Against invoice ${esc(e.invoiceNo)} (no new money)</div>`;
     const how = [e.mode ? payModeLabel(e.mode) : '', e.reference ? `Ref. ${esc(e.reference)}` : ''].filter(Boolean).join(' · ');

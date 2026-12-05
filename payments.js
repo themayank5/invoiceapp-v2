@@ -103,18 +103,19 @@ function paymentsForInvoice(invoiceNo) {
 }
 
 // { state: 'paid' | 'part' | 'notpaid' | 'credited', paid, due, rows, legacy, credited, excess, net }
-// Credit notes lower what the invoice is worth (net); "excess" is what the customer paid above that.
+// Credit notes lower what the invoice is worth (net), debit notes raise it; "excess" is what the customer paid above that.
 function invoicePaymentState(record) {
   const total = money2(record?.total);
   const credited = record?.status === 'saved' && typeof creditedTotal === 'function' ? creditedTotal(record.invoiceNo) : 0;
-  const net = money2(Math.max(0, total - credited));
+  const debited = record?.status === 'saved' && typeof debitedTotal === 'function' ? debitedTotal(record.invoiceNo) : 0;
+  const net = money2(Math.max(0, total - credited + debited));
   const rows = paymentsForInvoice(record?.invoiceNo);
   const legacy = !rows.length && record?.snapshot?.watermark === 'paid';   // saved as "Paid" before payments existed
   const paid = legacy ? total : money2(rows.reduce((sum, p) => sum + money2(p.amount), 0));
   const due = money2(Math.max(0, net - paid));
   const excess = money2(Math.max(0, paid - net));
   const state = due > 0 ? (paid > 0 ? 'part' : 'notpaid') : (paid > 0 || !(credited > 0) ? 'paid' : 'credited');
-  return { state, paid, due, rows, legacy, credited, excess, net };
+  return { state, paid, due, rows, legacy, credited, debited, excess, net };
 }
 
 function savedInvoiceRecord(invoiceNo) {

@@ -120,12 +120,12 @@ Companion files: `TEST-REPORT.md` (test results and the list of known bugs).
 
 ## 6. Invoice numbering by financial year
 
-- Format **PREFIX/YY-YY/NNN**, for example `INV/26-27/001`.
+- Format **INV/YY-YY/NNN**, for example `INV/26-27/001`. The format is fixed: there is no prefix or auto-number setting and the invoice number box is read-only, so a user cannot make a number that GST rejects (longer than 16 characters, wrong characters, repeated or skipped).
 - Financial year runs April to March; the count **restarts at 001 every April**.
 - Starts at 3 digits and grows automatically (1000, 10000 and so on).
 - Next number = highest used in that financial year across saved invoices and a counter (kept in the browser and in `app-settings.json`), so a number is not reused after a deletion. **Drafts do not use numbers.**
 - If the invoice date moves into another financial year, an auto-generated number moves with it.
-- Settings on the *Invoice Details* page: auto-number on/off, editable prefix, "Use next number for this invoice" button.
+- The *Invoice Details* page only shows the next number and explains the format (plus the "Reset invoice number (testing)" button while the test tools are on).
 - A **testing reset button** "Reset invoice number (testing)" (hide it for production with `SHOW_TEST_TOOLS = false` in `app.js`).
 - Also for testing, hidden by the same switch: **Clear browser data (testing)** in the **Database** menu. It removes this app's browser storage and the remembered data folder, then reloads as on a first visit. The data folder and its files are not changed.
 
@@ -158,7 +158,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Period filter**: All time, This month, Last month, This quarter, This financial year, Custom range.
 - **KPI cards**: Total Invoiced, This Month's Sales (with change versus last month), Average Invoice Value, Top Customer.
 - Search by invoice number or customer name; sortable columns; pagination with a rows-per-page choice.
-- **Row buttons**: saved invoices and quotations have **View | Share | Delete**; drafts have **View | Delete**.
+- **Row buttons**: a numbered document is never deleted, so the number series has no gap (GST Rule 46). A saved invoice has **View | Share | Cancel**; a cancelled invoice and a credit note have **View | Share** and a "Kept" tag; quotations have **View | Share | Delete**; drafts have **View | Delete**. Cancelling and restoring are written into the invoice's history (date and reason), shown when you view it.
 - **Share** opens a window with the invoice as a **picture** (the whole invoice, even a long one) and a **Copy as image** button. After copying, paste it into the WhatsApp chat (or any app) with Ctrl+V. If the browser refuses to copy, the window says how to copy it by hand. The window shows a quotation the same way.
 - **View** opens a side drawer with the full preview. Saved invoices can be printed there (**Print Invoice**); quotations get **Edit Quotation**, **Convert to Invoice** and **Print Quotation**; drafts get **Edit**, **Save Draft** and **Save & Print** (which numbers and finalises them).
 - **Delete** removes a record with confirmation.
@@ -193,7 +193,8 @@ Each template changes only the **top** (company, invoice details, customer) and 
 
 - Item catalogue stored in `items.csv` (name, HSN/SAC, rate, unit, GST, purchase price / cost, active, price history).
 - **Add**, **edit**, **delete**, **import from another CSV**, **download a CSV template** (the **Show CSV import** button sits in the "Add an item" card).
-- **Validation**: HSN/SAC must be 4, 6 or 8 digits; rate and GST rate checks.
+- **Validation**: HSN/SAC must be 4, 6 or 8 digits (6 or 8 when the seller says the yearly turnover is above ₹5 crore); rate and GST rate checks.
+- **Last year's turnover question** ("Was your turnover in the last financial year above ₹5 crore?", as the law uses the previous financial year): asked in the first-time setup (business details step) and kept on the *Invoice Details* tab (GST sellers). The answer is the same setting as the tick on the GST Return page. When it is "above ₹5 crore": the HSN box in Item Details says "enter a 6-digit HSN code", a short code cannot be saved, old short codes show as Invalid, and a GST invoice with an item whose HSN is shorter than 6 digits is not saved (the message names the item).
 - **Duplicate warning** when a new item name looks the same as, or similar to, an existing item.
 - **Price history** recorded automatically when a rate changes.
 - **Purchase price and margin** per item.
@@ -225,6 +226,10 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Goods returned** go back into stock.
 - If the invoice was already paid, the money is either **refunded** (date, mode, reference) or **kept as the customer's credit**. The credit is offered on the customer's next invoice (**Use it on this invoice**, ticked by default) and can also be used as the payment mode **Customer credit**.
 - Credit notes are taken off sales, GST and profit in every report, appear in the customer statement and have a PDF like an invoice.
+- A **debit note** (`DN/26-27/001`) is the opposite: it is issued against a saved invoice to **add** to it (a rate that was too low, an extra item or quantity that was not billed, or another correction). It is money only (no stock moves), can be made for any amount, and raises the invoice's balance due. It is numbered in the same DN series as debit notes to suppliers, is added to sales and GST in the reports, is in the customer statement, goes to GSTR-1 (Table 9B, note type D) and has its own **Debit Notes** tab and **Debit note** button in View. An invoice that has debit notes cannot be cancelled.
+- **Cancel a credit or debit note**: a note made by mistake is cancelled, not deleted. It keeps its number, shows **CANCELLED**, and counts nowhere (reports, GSTR-1 where it is listed as a cancelled document, customer statement; goods it put back in stock are taken out again). It can be restored. A credit note with a refund paid, or whose customer credit was already used on another invoice, cannot be cancelled.
+- **Checks when a GST tax invoice is saved (Rule 46)**: the invoice number must be at most 16 characters and use only letters, numbers, / and -; and the customer's name and billing address are required when the invoice total is ₹50,000 or more to a customer without a GSTIN, or whenever the customer has a GSTIN. A failing invoice is not saved (and takes no number); the message says what to fix. Bills without GST, quotations and drafts are not checked.
+- **Filed months**: on the GST Return page tick **I have filed this month** (or quarter). Documents dated in that period are then locked: an invoice cannot be cancelled, restored, changed or saved with such a date, and a credit or debit note cannot be dated in it, cancelled or restored. The message points to a credit or debit note in an open month. Untick it to open the month again. The choice is kept in the data folder with the GST Return settings.
 - **Cancel invoice**: an invoice that should not have been issued is kept with a **Cancelled** stamp (never deleted, so the number series has no gap); its stock comes back and it is left out of sales. **Restore invoice** brings it back.
 - Saving over a saved invoice asks first and offers **Make a credit note instead**. An invoice that has credit notes cannot be changed or cancelled (make another credit note instead), and the number of a cancelled invoice or a credit note cannot be reused.
 
@@ -319,6 +324,7 @@ Each template changes only the **top** (company, invoice details, customer) and 
 - **Numbering is never copied from a backup.** The counters can only go up: the next number follows the highest number used in the backup, your current invoices or your current counter. The confirm dialog shows both highest numbers and the next invoice number. Your numbering prefix and auto-numbering setting are kept.
 - A checkbox **"Also restore my template settings"** (ticked by default) controls whether template settings come from the backup.
 - An older backup that still has pictures inside its CSV files is cleaned up after restoring.
+- **72-month record rule**: the *Backup & Restore* page has a card "Keep your records for 72 months" (GST Section 36: records are kept 72 months after the annual return due date; keep a copy on a pen drive or cloud drive too), and the reminder banner repeats it. The reminder is on by default (every 7 days) and a note suggests keeping it on.
 - **Backup reminder** banner when the last backup is older than a chosen interval (Off, 3, 7, 14 or 30 days; default 7) with *Back up now* and *Remind me tomorrow*. The reminder settings and last backup date are kept in `app-settings.json`, so they survive clearing the browser.
 - Last backup date shown on the page.
 
@@ -351,7 +357,7 @@ Still open (from the test report):
 - One bad row in `invoices.csv` can block the whole database from connecting.
 - Each save rewrites the whole CSV file from memory, so a second browser tab or Excel editing the same files can be overwritten.
 - Exported CSV cells that start with `=`, `+`, `-` or `@` are written as they are (formula risk in Excel).
-- A quotation made while auto-numbering is off keeps an invoice-style number; a prefix of `QTN` would clash with the quotation series.
+- Quotations use their own fixed series, `QTN/YY-YY/NNN`.
 - A blank ₹0 invoice can be saved; the "Page 1 / 1" footer is fixed text; the Minimal template prints on 2 pages where others print on 1 for a few items.
 - Very large catalogues (thousands of items) make the invoice sheet heavy.
 - Some long messages and pop-up dialogs stay in English when the language is Hindi.

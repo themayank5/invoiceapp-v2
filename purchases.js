@@ -1658,6 +1658,7 @@ function nextDebitNoteNumber(dateStr) {
   const fy = financialYearLabel(dateStr);
   let max = 0;
   purchases.forEach(b => (b.returns || []).forEach(r => { const x = parseFinancialYearNumber(r.no); if (x && x.fy === fy && x.prefix.toUpperCase() === 'DN') max = Math.max(max, x.seq); }));
+  archivedInvoices.forEach(r => { const x = parseFinancialYearNumber(r.invoiceNo); if (x && x.fy === fy && x.prefix.toUpperCase() === 'DN') max = Math.max(max, x.seq); });   // debit notes to customers share the series
   return `DN/${fy}/${String(max + 1).padStart(3, '0')}`;
 }
 const dnBill = () => purchases.find(b => b.id === dnBillId);

@@ -10,8 +10,8 @@ const GSTR1_SECTIONS = [
   ['b2b', 'B2B', 'Table 4', 'Invoices to customers with a GSTIN'],
   ['b2cl', 'B2C Large', 'Table 5', 'Other-state sales to customers without a GSTIN, above ₹1 lakh each'],
   ['b2cs', 'B2C Small', 'Table 7', 'All other sales without a GSTIN, added up by state and rate (after their credit notes)'],
-  ['cdnr', 'Credit notes (registered)', 'Table 9B', 'Credit notes to customers with a GSTIN'],
-  ['cdnur', 'Credit notes (unregistered)', 'Table 9B', 'Credit notes for B2C Large invoices; other unregistered ones are taken off B2C Small'],
+  ['cdnr', 'Credit / debit notes (registered)', 'Table 9B', 'Credit and debit notes to customers with a GSTIN'],
+  ['cdnur', 'Credit / debit notes (unregistered)', 'Table 9B', 'Credit and debit notes for B2C Large invoices; other unregistered ones are added to or taken off B2C Small'],
   ['nil', 'Nil-rated, exempt, non-GST', 'Table 8', 'Sales at 0%'],
   ['hsnb2b', 'HSN summary: B2B', 'Table 12', 'Goods and services sold to registered customers, by HSN code'],
   ['hsnb2c', 'HSN summary: B2C', 'Table 12', 'Goods and services sold to unregistered customers, by HSN code'],
@@ -24,12 +24,13 @@ let gstr1Gstin = '';           // chosen business GSTIN, when the invoices carry
 const gstr1Open = new Set();   // sections left open
 let gstr1ShowAll = false;      // the whole problem list
 
-function gstr1Defaults() { return { frequency: 'monthly', bigTurnover: false, zero: {} }; }
+function gstr1Defaults() { return { frequency: 'monthly', bigTurnover: false, zero: {}, filed: [] }; }
 function cleanGstr1Settings(raw) {
   const d = gstr1Defaults();
   if (!raw || typeof raw !== 'object') return d;
   d.bigTurnover = raw.bigTurnover === true;
   d.frequency = raw.frequency === 'quarterly' && !d.bigTurnover ? 'quarterly' : 'monthly';   // quarterly (QRMP) is only for up to ₹5 crore
+  d.filed = [...new Set((Array.isArray(raw.filed) ? raw.filed : []).filter(id => /^(M:\d{4}-\d{2}|Q:\d{4}-[1-4])$/.test(id)))];
   Object.entries(raw.zero || {}).forEach(([k, v]) => { if (GSTR1_ZERO_TYPES.some(([t]) => t === v)) d.zero[k] = v; });
   return d;
 }
@@ -39,6 +40,15 @@ function loadGstr1Settings() {
 function saveGstr1Settings() {
   try { localStorage.setItem(GSTR1_KEY, JSON.stringify(gstr1Settings)); } catch (error) { console.warn('Could not save the GSTR-1 choices.', error); }
   if (typeof touchSettings === 'function') touchSettings();   // also kept in the data folder
+}
+// "Yearly turnover is above ₹5 crore": one answer, asked at setup and shown on the GST Return page. It sets the HSN digits
+// (6 instead of 4) and allows monthly filing only.
+function setBigTurnover(on) {
+  gstr1Settings.bigTurnover = Boolean(on);
+  const switched = gstr1Settings.bigTurnover && gstr1Settings.frequency === 'quarterly';
+  if (switched) { gstr1Settings.frequency = 'monthly'; gstr1Period = ''; gstr1ShowAll = false; }
+  saveGstr1Settings();
+  if (switched) showToast('Filing changed to Monthly: quarterly filing is only for a yearly turnover up to ₹5 crore.', { type: 'info', duration: 7000 });
 }
 // The data folder's own choices (called when a folder is connected).
 function useGstr1Settings(raw) {
@@ -66,7 +76,7 @@ function gstr1PeriodInfo(id) {
 }
 // Newest first, from the current period back to the oldest saved document.
 function gstr1PeriodList() {
-  const dates = archivedInvoices.filter(r => ['saved', 'cancelled', 'creditnote'].includes(r.status)).map(r => String(r.invoiceDate || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const dates = archivedInvoices.filter(r => ['saved', 'cancelled', 'creditnote', 'debitnote'].includes(r.status)).map(r => String(r.invoiceDate || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
   const today = todayISO(), first = dates[0] && dates[0] < today ? dates[0] : today;
   const out = [];
   let y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
@@ -85,8 +95,18 @@ function gstr1PeriodList() {
   return out;
 }
 
+// A month (or quarter) the user has marked as filed: documents dated in it are locked, so the filed return cannot change.
+function gstr1FiledPeriodOf(dateStr) {
+  const d = String(dateStr || '').slice(0, 10);
+  return d ? gstr1Settings.filed.map(gstr1PeriodInfo).find(p => d >= p.from && d <= p.to) || null : null;
+}
+function filedBlockMessage(dateStr, what) {
+  const p = gstr1FiledPeriodOf(dateStr);
+  return p ? `${p.label} is marked as filed in GST Return, so ${what} is not allowed: it would change the return you filed. Make a credit note or debit note dated in an open month instead (or untick "I have filed" in GST Return if it is not really filed).` : '';
+}
+
 /* ---------- reading one saved document ---------- */
-const gstr1ZeroKey = name => String(name || '').replace(/ \((rate difference|discount after sale|adjustment)\)$/, '').trim().toLowerCase();
+const gstr1ZeroKey = name => String(name || '').replace(/ \((rate difference|discount after sale|adjustment|additional charge)\)$/, '').trim().toLowerCase();
 const gstr1SellerGstin = r => String(r.snapshot?.seller?.gstin || '').trim().toUpperCase();
 const gstr1CustomerGstin = r => String(r.snapshot?.customer?.gstin || '').trim().toUpperCase();
 const gstr1State = value => (typeof normalizeSellerState === 'function' ? normalizeSellerState(value) : value) || '';
@@ -95,13 +115,14 @@ const isInterState = r => { const own = gstr1State(r.snapshot?.seller?.state), p
 // Lines with taxable value and GST, after the bill discount (the same working as the reports).
 function gstr1Lines(record) {
   const snap = record.snapshot || {}, incl = snap.priceMode === 'incl', factor = snapshotNetFactor(snap);
-  const original = record.status === 'creditnote' ? archivedInvoices.find(r => r.invoiceNo === snap.creditNote?.against) : null;
+  const isNoteDoc = record.status === 'creditnote' || record.status === 'debitnote';
+  const original = isNoteDoc ? archivedInvoices.find(r => r.invoiceNo === (snap.creditNote || snap.debitNote)?.against) : null;
   return (snap.items || []).filter(l => String(l.name || '').trim() || +l.rate).map(l => {
     const g = +l.gst || 0, qty = +l.qty || 0, base = Math.max(0, (+l.rate || 0) * qty - (+l.disc || 0));
     const taxable = (incl ? base / (1 + g / 100) : base) * factor;
-    const adjustment = record.status === 'creditnote' && snap.creditNote?.mode !== 'return';   // money only: no goods moved
+    const adjustment = record.status === 'debitnote' || (record.status === 'creditnote' && snap.creditNote?.mode !== 'return');   // money only: no goods moved
     const unit = String(l.unit || original?.snapshot?.items?.[l.cnLine]?.unit || 'Nos');
-    return { name: String(l.name || '').replace(/ \((rate difference|discount after sale|adjustment)\)$/, '').trim() || '(no name)', hsn: String(l.hsn || '').trim(), unit, qty: adjustment ? 0 : qty, g, taxable, tax: taxable * g / 100 };
+    return { name: String(l.name || '').replace(/ \((rate difference|discount after sale|adjustment|additional charge)\)$/, '').trim() || '(no name)', hsn: String(l.hsn || '').trim(), unit, qty: adjustment ? 0 : qty, g, taxable, tax: taxable * g / 100 };
   });
 }
 const gstr1Blank = () => ({ taxable: 0, igst: 0, cgst: 0, sgst: 0 });
@@ -115,7 +136,7 @@ const gstr1Gst = o => money2((o.igst || 0) + (o.cgst || 0) + (o.sgst || 0));
 /* ---------- the return for one period ---------- */
 function gstr1Data(period, gstin = '') {
   const inPeriod = r => { const d = String(r.invoiceDate || '').slice(0, 10); return d >= period.from && d <= period.to; };
-  const documents = archivedInvoices.map((r, index) => ({ r, index })).filter(({ r }) => ['saved', 'cancelled', 'creditnote'].includes(r.status) && inPeriod(r) && taxModeOf(r.snapshot?.seller) === 'gst');   // plain bills and own-fee bills are not GST sales
+  const documents = archivedInvoices.map((r, index) => ({ r, index })).filter(({ r }) => ['saved', 'cancelled', 'creditnote', 'debitnote'].includes(r.status) && inPeriod(r) && taxModeOf(r.snapshot?.seller) === 'gst');   // plain bills and own-fee bills are not GST sales
   const gstins = [...new Set(documents.map(({ r }) => gstr1SellerGstin(r)).filter(Boolean))].sort();
   const chosen = gstins.length > 1 ? (gstins.includes(gstin) ? gstin : gstins[0]) : '';
   const mine = documents.filter(({ r }) => !chosen || gstr1SellerGstin(r) === chosen);
@@ -124,7 +145,7 @@ function gstr1Data(period, gstin = '') {
   const b2cs = new Map(), nil = new Map(), hsn = { b2b: new Map(), b2c: new Map() }, zeroItems = new Map();
   const problems = [], seenProblem = new Set();
   const problem = (level, text, extra = {}) => { const key = `${level}|${text}`; if (!seenProblem.has(key)) { seenProblem.add(key); problems.push({ level, text, ...extra }); } };
-  const totals = { ...gstr1Blank(), invoices: 0, creditNotes: 0, cancelled: 0 };
+  const totals = { ...gstr1Blank(), invoices: 0, creditNotes: 0, debitNotes: 0, cancelled: 0 };
   const big = gstr1Settings.bigTurnover;
 
   if (!mine.length) return { period, gstins, chosen, empty: true, b2b, b2cl, b2cs: [], cdnr, cdnur, nil: [], hsnb2b: [], hsnb2c: [], docs: [], problems, zeroItems: [], totals };
@@ -137,8 +158,8 @@ function gstr1Data(period, gstin = '') {
   const numbers = new Map();
   mine.forEach(({ r, index }) => {
     const no = String(r.invoiceNo || '').trim();
-    const word = r.status === 'creditnote' ? 'Credit note' : 'Invoice';
-    if (!no) problem('error', `${word === 'Invoice' ? 'An invoice' : 'A credit note'} dated ${dt(r.invoiceDate)} has no number.`, { view: index });
+    const word = r.status === 'creditnote' ? 'Credit note' : r.status === 'debitnote' ? 'Debit note' : 'Invoice';
+    if (!no) problem('error', `${word === 'Invoice' ? 'An invoice' : `A ${word.toLowerCase()}`} dated ${dt(r.invoiceDate)} has no number.`, { view: index });
     else {
       if (no.length > 16) problem('error', `${word} number ${no} is longer than 16 characters, which GST does not accept. Use a shorter prefix.`, { view: index });
       if (!/^[A-Za-z0-9/-]+$/.test(no)) problem('error', `${word} number ${no} has characters GST does not accept. Only letters, numbers, / and - are allowed.`, { view: index });
@@ -148,14 +169,15 @@ function gstr1Data(period, gstin = '') {
   });
 
   mine.forEach(({ r, index }) => {
-    if (r.status === 'cancelled') { totals.cancelled++; return; }
-    const snap = r.snapshot || {}, isNote = r.status === 'creditnote', sign = isNote ? -1 : 1;
+    if (r.status === 'cancelled' || isNoteCancelled(r)) { totals.cancelled++; return; }
+    const snap = r.snapshot || {}, isDebitNote = r.status === 'debitnote', isNote = r.status === 'creditnote' || isDebitNote, sign = r.status === 'creditnote' ? -1 : 1;   // a debit note adds, a credit note takes off
+    const noteInfo = snap.creditNote || snap.debitNote || {}, noteWord = isDebitNote ? 'Debit note' : 'Credit note';
     const gst = gstr1CustomerGstin(r), registered = Boolean(gst);
     const pos = gstr1State(snap.meta?.pos), inter = isInterState(r);
     const lines = gstr1Lines(r);
-    const original = isNote ? archivedInvoices.find(x => x.invoiceNo === snap.creditNote?.against && x.status !== 'creditnote') : null;
-    if (isNote) totals.creditNotes++; else totals.invoices++;
-    if (isNote && !original) problem('warning', `Credit note ${r.invoiceNo} refers to invoice ${snap.creditNote?.against || '(none)'}, which is not in your records.`, { view: index });
+    const original = isNote ? archivedInvoices.find(x => x.invoiceNo === noteInfo.against && x.status !== 'creditnote' && x.status !== 'debitnote') : null;
+    if (isDebitNote) totals.debitNotes++; else if (isNote) totals.creditNotes++; else totals.invoices++;
+    if (isNote && !original) problem('warning', `${noteWord} ${r.invoiceNo} refers to invoice ${noteInfo.against || '(none)'}, which is not in your records.`, { view: index });
     if (registered && validateGstin(gst).status === 'error') problem('error', `${r.invoiceNo}: the customer GSTIN ${gst} is not valid.`, { view: index });
     if (!pos) problem('error', `${r.invoiceNo} has no place of supply, so its state and tax type are unknown.`, { view: index });
 
@@ -210,7 +232,7 @@ function gstr1Data(period, gstin = '') {
       else if (inter && doc.value > gstr1Threshold(r.invoiceDate)) b2cl.push(doc);
       else addSmall();
     } else {
-      const note = { ...doc, against: snap.creditNote?.against || '', reason: snap.creditNote?.reasonText || '' };
+      const note = { ...doc, against: noteInfo.against || '', reason: noteInfo.reasonText || '', noteType: isDebitNote ? 'D' : 'C' };
       if (registered) cdnr.push(note);
       else if (original && !gstr1CustomerGstin(original) && isInterState(original) && money2(original.total) > gstr1Threshold(original.invoiceDate)) cdnur.push(note);
       else addSmall();
@@ -226,10 +248,10 @@ function gstr1Data(period, gstin = '') {
   const series = new Map();
   mine.forEach(({ r }) => {
     const parsed = parseFinancialYearNumber(r.invoiceNo);
-    const type = r.status === 'creditnote' ? 'Credit Note' : 'Invoices for outward supply';
+    const type = r.status === 'creditnote' ? 'Credit Note' : r.status === 'debitnote' ? 'Debit Note' : 'Invoices for outward supply';
     const key = `${type}|${parsed ? `${parsed.prefix}/${parsed.fy}` : String(r.invoiceNo)}`;
     const e = series.get(key) || { type, parsed: Boolean(parsed), items: [] };
-    e.items.push({ no: String(r.invoiceNo), seq: parsed?.seq ?? 0, cancelled: r.status === 'cancelled' });
+    e.items.push({ no: String(r.invoiceNo), seq: parsed?.seq ?? 0, cancelled: r.status === 'cancelled' || isNoteCancelled(r) });
     series.set(key, e);
   });
   const everyNumber = new Set(archivedInvoices.map(r => String(r.invoiceNo || '').trim().toLowerCase()));
@@ -315,7 +337,8 @@ function gstr1PageHTML() {
       <label class="gstr1-field">Filing<select class="form-select form-select-sm" data-gstr1-frequency><option value="monthly" ${f === 'monthly' ? 'selected' : ''}>Monthly</option><option value="quarterly" ${f === 'quarterly' ? 'selected' : ''} ${gstr1Settings.bigTurnover ? 'disabled' : ''}>Quarterly (QRMP)</option></select></label>
       <label class="gstr1-field">${f === 'quarterly' ? 'Quarter' : 'Month'}<select class="form-select form-select-sm" data-gstr1-period>${periods.map(p => `<option value="${p.id}" ${p.id === period.id ? 'selected' : ''}>${p.label}</option>`).join('')}</select></label>
       ${data.gstins.length > 1 ? `<label class="gstr1-field">Business GSTIN<select class="form-select form-select-sm" data-gstr1-gstin>${data.gstins.map(g => `<option value="${esc(g)}" ${g === data.chosen ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>` : ''}
-      <label class="gstr1-check"><input type="checkbox" class="form-check-input" data-gstr1-big ${gstr1Settings.bigTurnover ? 'checked' : ''}> Yearly turnover is above ₹5 crore <span class="text-muted">(monthly filing only, 6-digit HSN)</span></label>
+      <label class="gstr1-check"><input type="checkbox" class="form-check-input" data-gstr1-filed="${esc(period.id)}" ${gstr1Settings.filed.includes(period.id) ? 'checked' : ''}> I have filed ${f === 'quarterly' ? 'this quarter' : 'this month'} <span class="text-muted">(locks cancelling and changing documents dated in it)</span></label>
+      <label class="gstr1-check"><input type="checkbox" class="form-check-input" data-gstr1-big ${gstr1Settings.bigTurnover ? 'checked' : ''}> Last financial year's turnover was above ₹5 crore <span class="text-muted">(monthly filing only, 6-digit HSN)</span></label>
     </div>`;
   if (data.empty) return `${controls}<div class="gstr1-status is-empty">No saved invoices or credit notes in ${esc(period.label)}. Choose another ${f === 'quarterly' ? 'quarter' : 'month'}.</div>`;
 
@@ -339,9 +362,9 @@ function gstr1PageHTML() {
   }).join('');
   return `${controls}
     <div class="kpi-grid gstr1-kpis">
-      ${card('kpi-blue', 'Taxable Value', gstr1Money(t.taxable), 'Sales less credit notes')}
+      ${card('kpi-blue', 'Taxable Value', gstr1Money(t.taxable), 'Sales less credit notes, plus debit notes')}
       ${card('kpi-violet', 'Total GST', gstr1Money(gstr1Gst(t)), `IGST ${gstr1Money(t.igst)} · CGST ${gstr1Money(t.cgst)} · SGST ${gstr1Money(t.sgst)}`)}
-      ${card('kpi-green', 'Documents', String(t.invoices + t.creditNotes), `${t.invoices} invoice${t.invoices === 1 ? '' : 's'} · ${t.creditNotes} credit note${t.creditNotes === 1 ? '' : 's'}${t.cancelled ? ` · ${t.cancelled} cancelled` : ''}`)}
+      ${card('kpi-green', 'Documents', String(t.invoices + t.creditNotes + t.debitNotes), `${t.invoices} invoice${t.invoices === 1 ? '' : 's'} · ${t.creditNotes} credit note${t.creditNotes === 1 ? '' : 's'}${t.debitNotes ? ` · ${t.debitNotes} debit note${t.debitNotes === 1 ? '' : 's'}` : ''}${t.cancelled ? ` · ${t.cancelled} cancelled` : ''}`)}
       ${card(errors.length ? 'kpi-rose' : 'kpi-amber', 'To Fix', String(errors.length), errors.length ? `and ${warnings.length} to check` : `${warnings.length} to check`)}
     </div>
     ${status}${problemList}${zero}${gstr1DownloadHTML(data, errors.length)}
@@ -375,9 +398,9 @@ function gstr1Files(data) {
   add('b2cs', 'b2cs', ['Type', 'Place Of Supply', 'Rate', 'Applicable % of Tax Rate', 'Taxable Value', 'Cess Amount', 'E-Commerce GSTIN'],
     data.b2cs.map(r => ['OE', gstr1Pos(r.pos), String(r.rate), '', r.taxable, '', '']));
   add('cdnr', 'cdnr', ['GSTIN/UIN of Recipient', 'Receiver Name', 'Note Number', 'Note Date', 'Note Type', 'Place Of Supply', 'Reverse Charge', 'Note Supply Type', 'Note Value', 'Applicable % of Tax Rate', 'Rate', 'Taxable Value', 'Cess Amount'],
-    perRate(data.cdnr, (d, r) => [d.gstin, d.name, d.no, gstr1Date(d.date), 'C', gstr1Pos(d.pos), 'N', 'Regular B2B', d.value, '', String(r.rate), r.taxable, '']));
+    perRate(data.cdnr, (d, r) => [d.gstin, d.name, d.no, gstr1Date(d.date), d.noteType || 'C', gstr1Pos(d.pos), 'N', 'Regular B2B', d.value, '', String(r.rate), r.taxable, '']));
   add('cdnur', 'cdnur', ['UR Type', 'Note Number', 'Note Date', 'Note Type', 'Place Of Supply', 'Note Value', 'Applicable % of Tax Rate', 'Rate', 'Taxable Value', 'Cess Amount'],
-    perRate(data.cdnur, (d, r) => ['B2CL', d.no, gstr1Date(d.date), 'C', gstr1Pos(d.pos), d.value, '', String(r.rate), r.taxable, '']));
+    perRate(data.cdnur, (d, r) => ['B2CL', d.no, gstr1Date(d.date), d.noteType || 'C', gstr1Pos(d.pos), d.value, '', String(r.rate), r.taxable, '']));
   // Table 8: always the four lines of the template, when anything was sold at 0%
   if (data.nil.some(r => r.nil || r.exempt || r.nongst)) {
     const line = (supply, to, text) => { const r = data.nil.find(x => x.supply === supply && x.to === to) || {}; return [text, r.nil || 0, r.exempt || 0, r.nongst || 0]; };
@@ -502,11 +525,14 @@ document.addEventListener('change', e => {
   else if (t.matches?.('[data-gstr1-period]')) { gstr1Period = t.value; gstr1ShowAll = false; gstr1Redraw(); }
   else if (t.matches?.('[data-gstr1-gstin]')) { gstr1Gstin = t.value; gstr1Redraw(); }
   else if (t.matches?.('[data-gstr1-big]')) {
-    gstr1Settings.bigTurnover = t.checked;
-    const switched = t.checked && gstr1Settings.frequency === 'quarterly';
-    if (switched) { gstr1Settings.frequency = 'monthly'; gstr1Period = ''; gstr1ShowAll = false; }
+    setBigTurnover(t.checked);
+    gstr1Redraw();
+  }
+  else if (t.matches?.('[data-gstr1-filed]')) {
+    const id = t.dataset.gstr1Filed;
+    gstr1Settings.filed = t.checked ? [...new Set([...gstr1Settings.filed, id])] : gstr1Settings.filed.filter(x => x !== id);
     saveGstr1Settings(); gstr1Redraw();
-    if (switched) showToast('Filing changed to Monthly: quarterly filing is only for a yearly turnover up to ₹5 crore.', { type: 'info', duration: 7000 });
+    showToast(t.checked ? `${gstr1PeriodInfo(id).label} is marked as filed. Its invoices and notes are now locked.` : `${gstr1PeriodInfo(id).label} is open again.`, { type: 'info', duration: 6000 });
   }
   else if (t.matches?.('[data-gstr1-zero]')) {
     if (t.value) gstr1Settings.zero[t.dataset.gstr1Zero] = t.value; else delete gstr1Settings.zero[t.dataset.gstr1Zero];

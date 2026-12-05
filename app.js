@@ -336,8 +336,31 @@ function invoiceSaveProblem(state = S, docWord = 'invoice') {
   if (!items.some(item => String(item.name || '').trim())) return `Add at least one item to the ${docWord}.`;
   const index = items.findIndex(item => String(item.name || '').trim() && !(+item.qty > 0));
   if (index >= 0) return `Item ${index + 1} (${String(items[index].name).trim()}) has no quantity. Enter a quantity above zero, or delete the row.`;
+  // GST tax invoice only (Rule 46): the invoice number, and the buyer's details on a large sale
+  if (docWord === 'invoice' && taxModeOf(state.seller) === 'gst') {
+    const no = String(state.meta.no || '').trim() || (numbering.auto ? nextInvoiceNumber(date) : '');
+    if (no.length > 16) return `Invoice number ${no} is ${no.length} characters long. GST allows at most 16 characters. Shorten the number or its prefix.`;
+    if (no && !/^[A-Za-z0-9/-]+$/.test(no)) return `Invoice number ${no} has characters GST does not accept. Use only letters, numbers, / and -.`;
+    if (gstr1Settings.bigTurnover) {   // yearly turnover above ₹5 crore: HSN of at least 6 digits
+      const short = items.findIndex(item => String(item.name || '').trim() && !/^(\d{6}|\d{8})$/.test(String(item.hsn || '').trim()));
+      if (short >= 0) {
+        const code = String(items[short].hsn || '').trim();
+        return `Item ${short + 1} (${String(items[short].name).trim()}) ${code ? `has HSN/SAC ${code}, which is too short` : 'has no HSN/SAC code'}. Your yearly turnover is above ₹5 crore, so GST needs at least 6 digits. Correct it in Item Details, or type a 6-digit code on the invoice.`;
+      }
+    }
+    const buyer = state.customer || {};
+    const registered = Boolean(String(buyer.gstin || '').trim());
+    const total = money2(calc().total);
+    if (registered || total >= GST_BUYER_DETAILS_LIMIT) {
+      const missing = [!String(buyer.name || '').trim() && 'name', !String(buyer.billing || '').trim() && 'billing address'].filter(Boolean);
+      if (missing.length) return registered
+        ? `The customer has a GSTIN, so GST needs the customer's ${missing.join(' and ')} on the invoice.`
+        : `This invoice is ${rs(total)}, to a customer without a GSTIN. GST needs the customer's ${missing.join(' and ')} on it when the amount is ₹50,000 or more.`;
+    }
+  }
   return '';
 }
+const GST_BUYER_DETAILS_LIMIT = 50000;   // Rule 46: an unregistered buyer's name, address and state are needed from this invoice value
 
 // CSV safety: a cell that starts with = + - @ (or a tab or line break) can run as a formula when the file is opened
 // in Excel or Google Sheets. Such text is written with a leading apostrophe, which spreadsheets treat as "this is text".
@@ -492,8 +515,8 @@ function loadNumbering() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(NUMBERING_KEY) || '{}') || {}; } catch { saved = {}; }
   return {
-    auto: saved.auto !== false,
-    prefix: String(saved.prefix ?? 'INV').replace(/[^A-Za-z0-9-]/g, '').toUpperCase().slice(0, 10) || 'INV',
+    auto: true,       // fixed: numbers are always made by the app, as INV/26-27/001 (the user cannot change the format)
+    prefix: 'INV',    // fixed (a free prefix could make a number longer than the 16 characters GST allows)
     counters: saved.counters && typeof saved.counters === 'object' ? saved.counters : {},
     ignored: Array.isArray(saved.ignored) ? saved.ignored : []   // invoice numbers skipped after a test reset
   };
@@ -554,7 +577,7 @@ function noteInvoiceNumberUsed(no) {
   if (ignoredAt !== -1) { numbering.ignored.splice(ignoredAt, 1); saveNumbering(); }
   const parsed = parseFinancialYearNumber(no);
   if (!parsed) return;
-  const counterKey = parsed.prefix.toUpperCase() === QUOTE_PREFIX ? `Q:${parsed.fy}` : parsed.prefix.toUpperCase() === CN_PREFIX ? `C:${parsed.fy}` : parsed.fy;
+  const counterKey = parsed.prefix.toUpperCase() === QUOTE_PREFIX ? `Q:${parsed.fy}` : parsed.prefix.toUpperCase() === CN_PREFIX ? `C:${parsed.fy}` : parsed.prefix.toUpperCase() === DN_PREFIX ? `D:${parsed.fy}` : parsed.fy;
   if (parsed.seq <= (Number(numbering.counters[counterKey]) || 0)) return;
   numbering.counters[counterKey] = parsed.seq;
   saveNumbering();
@@ -887,11 +910,17 @@ function backupPageHTML() {
       <p class="backup-note">Invoice numbering is never taken from a backup. The next numbers follow the highest number already used, so a number is never given twice.</p>
     </div>
     <div class="backup-card">
+      <h2>Keep your records for 72 months</h2>
+      <p>GST law (Section 36) says you must keep your invoices, credit and debit notes, purchase bills and other records for 72 months (6 years) after the due date of the annual return for that year. A tax officer can ask for any invoice in this period.</p>
+      <p>Your records are only on this computer. Keep a backup copy on a pen drive or a cloud drive too, and do not throw old backups away.</p>
+    </div>
+    <div class="backup-card">
       <h2>Backup reminder</h2>
       <p>Show a reminder at the top of the app when the last backup is older than:</p>
       <select class="form-select form-select-sm backup-reminder-select" data-backup-reminder-days aria-label="Backup reminder">
         ${BACKUP_REMINDER_CHOICES.map(([value, label]) => `<option value="${value}" ${value === backupMeta.reminderDays ? 'selected' : ''}>${label}</option>`).join('')}
       </select>
+      <p class="backup-note">We suggest keeping this reminder on: your records are only safe when a copy is kept somewhere else.</p>
     </div>
     <div class="backup-card">
       <h2>Sample data</h2>
@@ -915,8 +944,8 @@ function updateBackupReminder() {
   banner.hidden = !show;
   if (!show) return;
   $('#backupReminderText').textContent = backupMeta.lastBackup
-    ? `Time to back up: your last backup was ${backupDaysSince(backupMeta.lastBackup)} days ago. Your CSV files are your only copy of your data.`
-    : 'You have not backed up yet. Your CSV files are your only copy of your data.';
+    ? `Time to back up: your last backup was ${backupDaysSince(backupMeta.lastBackup)} days ago. Your CSV files are your only copy of your data. GST law needs records kept for 72 months (6 years).`
+    : 'You have not backed up yet. Your CSV files are your only copy of your data. GST law needs records kept for 72 months (6 years).';
 }
 
 document.addEventListener('click', e => {
@@ -985,6 +1014,7 @@ function displayInvoiceNo(record) {
 function invoiceLabel(record) {
   if (record.status === 'cancelled') return `Cancelled invoice ${record.invoiceNo}`;
   if (record.status === 'creditnote') return `Credit note ${record.invoiceNo}`;
+  if (record.status === 'debitnote') return `Debit note ${record.invoiceNo}`;
   const quote = record.status === 'quotation' || record.snapshot?.docType === 'quotation';
   if (record.status === 'draft') return `Draft ${quote ? 'quotation' : 'invoice'}`;
   return `${quote ? 'Quotation' : 'Invoice'} ${record.invoiceNo}`;
@@ -1636,7 +1666,7 @@ function save() {
         customerName: row[indexes.customerName],
         total,
         invoiceDate: row[indexes.invoiceDate],
-        status: statusIndex >= 0 ? (['draft', 'quotation', 'creditnote', 'cancelled'].includes(String(row[statusIndex] || '').trim().toLowerCase()) ? String(row[statusIndex]).trim().toLowerCase() : 'saved') : 'saved',
+        status: statusIndex >= 0 ? (['draft', 'quotation', 'creditnote', 'debitnote', 'cancelled'].includes(String(row[statusIndex] || '').trim().toLowerCase()) ? String(row[statusIndex]).trim().toLowerCase() : 'saved') : 'saved',
         snapshot
       };
     });
@@ -1650,7 +1680,7 @@ function save() {
       record.customerName,
       Number(record.total).toFixed(2),
       record.invoiceDate,
-      ['draft', 'quotation', 'creditnote', 'cancelled'].includes(record.status) ? record.status : 'saved',
+      ['draft', 'quotation', 'creditnote', 'debitnote', 'cancelled'].includes(record.status) ? record.status : 'saved',
       JSON.stringify(record.snapshot)
     ]);
     return `\uFEFF${headers.join(',')}\r\n${rows.map(row => row.map(quote).join(',')).join('\r\n')}${rows.length ? '\r\n' : ''}`;
@@ -2203,7 +2233,7 @@ function save() {
         ? `<table class="table table-sm item-detail-table"><thead><tr><th>Invoice</th><th>Date</th><th class="text-end">Amount</th><th>Status</th><th></th></tr></thead><tbody>${history.slice(0, 10).map(({ invoice, archiveIndex }) => `<tr>
             <td>${displayInvoiceNo(invoice)}</td><td>${invoice.invoiceDate ? esc(dt(invoice.invoiceDate)) : '—'}</td>
             <td class="text-end">${rs(invoice.total)}</td>
-            <td><span class="badge ${invoice.status === 'draft' ? 'text-bg-warning' : invoice.status === 'quotation' ? 'text-bg-info' : invoice.status === 'creditnote' || invoice.status === 'cancelled' ? 'text-bg-secondary' : 'text-bg-success'}">${invoice.status === 'draft' ? 'Draft' : invoice.status === 'quotation' ? 'Quotation' : invoice.status === 'creditnote' ? 'Credit note' : invoice.status === 'cancelled' ? 'Cancelled' : 'Saved'}</span></td>
+            <td><span class="badge ${invoice.status === 'draft' ? 'text-bg-warning' : invoice.status === 'quotation' ? 'text-bg-info' : invoice.status === 'creditnote' || invoice.status === 'debitnote' || invoice.status === 'cancelled' ? 'text-bg-secondary' : 'text-bg-success'}">${invoice.status === 'draft' ? 'Draft' : invoice.status === 'quotation' ? 'Quotation' : invoice.status === 'creditnote' ? 'Credit note' : invoice.status === 'debitnote' ? 'Debit note' : invoice.status === 'cancelled' ? 'Cancelled' : 'Saved'}</span></td>
             <td class="text-end"><button type="button" class="btn btn-sm btn-outline-primary py-0" data-customer-invoice-view="${archiveIndex}">View</button></td></tr>`).join('')}</tbody></table>
           ${history.length > 10 ? `<p class="text-muted small">Showing the latest 10 of ${history.length} invoices.</p>` : ''}`
         : '<p class="text-muted small">No invoices for this customer yet.</p>'}
@@ -2771,7 +2801,7 @@ function save() {
     const usage = new Map();
     records.forEach(invoice => {
       // returned goods on a credit note ("put back in stock") count as sold back
-      const back = invoice.status === 'creditnote' && invoice.snapshot?.creditNote?.restock;
+      const back = invoice.status === 'creditnote' && invoice.snapshot?.creditNote?.restock && !invoice.snapshot?.cancelled;
       if (invoice.status !== 'saved' && !back) return;
       (invoice.snapshot?.items || []).forEach(line => {
         const key = String(line.name || '').trim().toLowerCase();
@@ -2831,14 +2861,14 @@ function save() {
     };
   }
 
-  const hsnIsValid = hsn => /^(\d{4}|\d{6}|\d{8})$/.test(String(hsn || '').trim());
+  const hsnIsValid = hsn => hsnFormatOk(hsn);
   const itemMargin = item => (item.cost > 0 && item.rate > 0 ? (item.rate - item.cost) / item.rate * 100 : null);
 
   // Blocking problems (returns a message) – used by the add form and the edit drawer.
   function itemValidationError(item, rateText = String(item.rate)) {
     const gstMode = businessTaxMode() === 'gst';   // HSN/SAC is only needed on GST invoices
     if (!item.name || (gstMode && !item.hsn) || !rateText || !Number.isFinite(item.rate) || item.rate < 0) return gstMode ? 'Enter an item name, HSN/SAC, and a retail price of 0 or more.' : 'Enter an item name and a retail price of 0 or more.';
-    if (item.hsn && !hsnIsValid(item.hsn)) return 'HSN/SAC must be numbers only, with 4, 6 or 8 digits.';
+    if (item.hsn && !hsnIsValid(item.hsn)) return hsnBigTurnover() ? 'Your yearly turnover is above ₹5 crore, so enter a 6-digit HSN/SAC code (numbers only, 6 or 8 digits).' : 'HSN/SAC must be numbers only, with 4, 6 or 8 digits.';
     if (!Number.isFinite(item.cost) || item.cost < 0) return 'Purchase price cannot be negative.';
     if (itemTracksStock(item) && item.stock < 0) return 'Stock cannot be negative. Enter 0 or more, or leave it blank to not track stock.';
     return '';
@@ -3244,7 +3274,7 @@ function save() {
         return `<tr class="${active ? '' : 'item-inactive-row'} ${selectedItems.has(index) ? 'item-selected-row' : ''}">
           <th scope="row" class="item-select-cell directory-row-number"><div class="item-select-wrap"><input class="form-check-input" type="checkbox" data-item-select="${index}" ${selectedItems.has(index) ? 'checked' : ''} aria-label="Select ${esc(item.name)}"><span>${index + 1}</span></div></th>
           <td class="item-name-cell"><button type="button" class="item-name-link" data-item-detail="${index}" title="View item details">${esc(item.name)}</button>${duplicate ? ' <span class="badge text-bg-warning" title="Another item has the same or a very similar name">Duplicate?</span>' : ''}${itemHsnShown() ? `
-            <div class="item-sub"><span class="item-sub-label">HSN/SAC</span> <span class="item-sub-value">${String(item.hsn || '').trim() ? esc(item.hsn) : '—'}</span>${invalidHsn ? ` <span class="badge text-bg-warning" title="HSN/SAC should be 4, 6 or 8 digits">${String(item.hsn || '').trim() ? 'Invalid' : 'Missing'}</span> ${gstHsnLinkHTML('Check ↗')}` : ''}</div>` : ''}</td>
+            <div class="item-sub"><span class="item-sub-label">HSN/SAC</span> <span class="item-sub-value">${String(item.hsn || '').trim() ? esc(item.hsn) : '—'}</span>${invalidHsn ? ` <span class="badge text-bg-warning" title="HSN/SAC should be ${hsnBigTurnover() ? '6 or 8' : '4, 6 or 8'} digits">${String(item.hsn || '').trim() ? 'Invalid' : 'Missing'}</span> ${gstHsnLinkHTML('Check ↗')}` : ''}</div>` : ''}</td>
           <td class="text-end">${item.cost > 0 ? fmt(item.cost) : '—'}</td>
           <td class="text-end">${fmt(item.rate)}${!(+item.rate > 0) ? ' <span class="badge text-bg-warning">₹0</span>' : ''}${marginLineHTML(margin)}</td>
           <td class="text-end">${item.wholesaleRate > 0 ? fmt(item.wholesaleRate) + marginLineHTML(item.cost > 0 ? (item.wholesaleRate - item.cost) / item.wholesaleRate * 100 : null) : '—'}</td>
@@ -3560,7 +3590,7 @@ function save() {
     const lines = itemSalesLines(item);
     const margin = itemMargin(item);
     const notes = [];
-    if (businessTaxMode() === 'gst' && !hsnIsValid(item.hsn)) notes.push(String(item.hsn || '').trim() ? 'HSN/SAC should be 4, 6 or 8 digits.' : 'HSN/SAC is missing.');
+    if (businessTaxMode() === 'gst' && !hsnIsValid(item.hsn)) notes.push(String(item.hsn || '').trim() ? (hsnBigTurnover() ? 'HSN/SAC should be 6 or 8 digits (your turnover is above ₹5 crore).' : 'HSN/SAC should be 4, 6 or 8 digits.') : 'HSN/SAC is missing.');
     if (!(+item.rate > 0)) notes.push('The selling rate is ₹0.');
     if (row.duplicate) notes.push('Another item has the same or a very similar name.');
     notes.push(...itemWarnings(item));
@@ -3679,7 +3709,8 @@ function save() {
     return (!from || date >= from) && (!to || date <= to);
   }
 
-  const invoiceKind = invoice => (invoice.status === 'cancelled' ? 'cancelled' : invoice.status === 'creditnote' ? 'creditnote' : invoice.status === 'draft' ? (invoice.snapshot?.docType === 'quotation' ? 'quotation' : 'draft') : invoice.status === 'quotation' ? 'quotation' : 'saved');
+  const auditText = record => { const log = record.snapshot?.audit || []; return log.length ? ` History: ${log.map(a => `${a.action} on ${dt(a.date)}${a.reason ? ` (${a.reason})` : ''}`).join('; ')}.` : ''; };
+  const invoiceKind = invoice => (invoice.status === 'cancelled' ? 'cancelled' : invoice.status === 'creditnote' ? 'creditnote' : invoice.status === 'debitnote' ? 'debitnote' : invoice.status === 'draft' ? (invoice.snapshot?.docType === 'quotation' ? 'quotation' : 'draft') : invoice.status === 'quotation' ? 'quotation' : 'saved');
   const sumTotals = list => round2(list.reduce((a, invoice) => a + (+invoice.total || 0), 0));
 
   /* ---------- reports: sales, GST, day book, party-wise, profit + CSV / Excel / PDF export ---------- */
@@ -3775,25 +3806,31 @@ function save() {
   // Credit notes dated in the report period. They are taken off sales, GST and profit (returned goods also off the quantity).
   function reportCreditNotes() {
     const bounds = archiveRangeBounds(reportRange, reportFrom, reportTo);
-    return archivedInvoices.filter(record => record.status === 'creditnote' && inDateRange(record, bounds));
+    return archivedInvoices.filter(record => record.status === 'creditnote' && !isNoteCancelled(record) && inDateRange(record, bounds));
   }
-  const cnBaseName = name => String(name).replace(/ \((rate difference|discount after sale|adjustment)\)$/, '');
+  // Debit notes to customers in the period: they are added to sales and GST (money only, no quantity).
+  function reportDebitNotes() {
+    const bounds = archiveRangeBounds(reportRange, reportFrom, reportTo);
+    return archivedInvoices.filter(record => record.status === 'debitnote' && !isNoteCancelled(record) && inDateRange(record, bounds));
+  }
+  const cnBaseName = name => String(name).replace(/ \((rate difference|discount after sale|adjustment|additional charge)\)$/, '');
 
   function reportAggregate() {
     const invoices = reportInvoices();
     const creditNotes = reportCreditNotes();
+    const debitNotes = reportDebitNotes();
     const maps = { customer: new Map(), item: new Map(), month: new Map() };
-    const totals = { count: invoices.length, taxable: 0, tax: 0, total: 0, creditNotes: creditNotes.length, credited: 0 };
+    const totals = { count: invoices.length, taxable: 0, tax: 0, total: 0, creditNotes: creditNotes.length, debitNotes: debitNotes.length, credited: 0 };
     const records = [];
     const add = (map, key, label, v) => {
       const entry = map.get(key) || { label, count: 0, qty: 0, taxable: 0, tax: 0, total: 0 };
       entry.count += v.count || 0; entry.qty += v.qty || 0; entry.taxable += v.taxable; entry.tax += v.tax; entry.total += v.total;
       map.set(key, entry);
     };
-    [...invoices.map(invoice => [invoice, 1]), ...creditNotes.map(note => [note, -1])].forEach(([invoice, sign]) => {
-      const isCreditNote = sign < 0;
+    [...invoices.map(invoice => [invoice, 1]), ...creditNotes.map(note => [note, -1]), ...debitNotes.map(note => [note, 1])].forEach(([invoice, sign]) => {
+      const isCreditNote = sign < 0, isDebitNote = invoice.status === 'debitnote';
       const returned = isCreditNote && invoice.snapshot?.creditNote?.mode === 'return';
-      const lines = reportLines(invoice).map(l => (isCreditNote ? { ...l, name: cnBaseName(l.name), qty: returned ? -l.qty : 0, taxable: -l.taxable, tax: -l.tax } : l));
+      const lines = reportLines(invoice).map(l => (isCreditNote ? { ...l, name: cnBaseName(l.name), qty: returned ? -l.qty : 0, taxable: -l.taxable, tax: -l.tax } : isDebitNote ? { ...l, name: cnBaseName(l.name), qty: 0 } : l));
       const taxable = lines.reduce((a, l) => a + l.taxable, 0), tax = lines.reduce((a, l) => a + l.tax, 0);
       const total = (+invoice.total || 0) * sign;
       const snap = invoice.snapshot || {};
@@ -3801,7 +3838,7 @@ function save() {
       records.push({ invoice, lines, taxable, tax, total, intra, isCreditNote });
       totals.taxable += taxable; totals.tax += tax; totals.total += total;
       if (isCreditNote) totals.credited -= total;
-      const count = isCreditNote ? 0 : 1;
+      const count = isCreditNote || isDebitNote ? 0 : 1;
       const name = String(invoice.customerName || '').trim() || '(no customer)';
       add(maps.customer, name.toLowerCase(), name, { count, taxable, tax, total });
       const month = String(invoice.invoiceDate || '').slice(0, 7) || 'unknown';
@@ -4283,16 +4320,18 @@ function save() {
     const bounds = archiveRangeBounds();
     const inRange = archivedInvoices.filter(invoice => inDateRange(invoice, bounds));
     const saved = inRange.filter(invoice => invoiceKind(invoice) === 'saved');
-    const notesInRange = inRange.filter(invoice => invoiceKind(invoice) === 'creditnote');
-    const creditedInRange = sumTotals(notesInRange);
+    const notesInRange = inRange.filter(invoice => invoiceKind(invoice) === 'creditnote' && !isNoteCancelled(invoice));
+    const debitsInRange = sumTotals(inRange.filter(invoice => invoiceKind(invoice) === 'debitnote' && !isNoteCancelled(invoice)));
+    const creditedInRange = sumTotals(notesInRange) - debitsInRange;   // credit notes less debit notes
     const rangeLabel = (ARCHIVE_RANGES.find(([value]) => value === archiveRange) || [])[1] || 'All time';
 
     // This-month vs last-month always compares calendar months, independent of the selected period.
     const allSaved = archivedInvoices.filter(invoice => invoiceKind(invoice) === 'saved');
     const thisMonth = allSaved.filter(invoice => inDateRange(invoice, monthBounds(0)));
     const lastMonth = allSaved.filter(invoice => inDateRange(invoice, monthBounds(-1)));
-    const allNotes = archivedInvoices.filter(invoice => invoiceKind(invoice) === 'creditnote');
-    const thisTotal = sumTotals(thisMonth) - sumTotals(allNotes.filter(n => inDateRange(n, monthBounds(0)))), lastTotal = sumTotals(lastMonth) - sumTotals(allNotes.filter(n => inDateRange(n, monthBounds(-1))));
+    const allNotes = archivedInvoices.filter(invoice => invoiceKind(invoice) === 'creditnote' && !isNoteCancelled(invoice));
+    const allDebits = archivedInvoices.filter(invoice => invoiceKind(invoice) === 'debitnote' && !isNoteCancelled(invoice));
+    const thisTotal = sumTotals(thisMonth) - sumTotals(allNotes.filter(n => inDateRange(n, monthBounds(0)))) + sumTotals(allDebits.filter(n => inDateRange(n, monthBounds(0)))), lastTotal = sumTotals(lastMonth) - sumTotals(allNotes.filter(n => inDateRange(n, monthBounds(-1)))) + sumTotals(allDebits.filter(n => inDateRange(n, monthBounds(-1))));
     let trend = '<span class="kpi-trend is-flat">No sales last month to compare</span>';
     if (lastTotal > 0) {
       const pct = (thisTotal - lastTotal) / lastTotal * 100;
@@ -4332,7 +4371,7 @@ function save() {
       </${attrs ? 'button' : 'div'}>`;
 
     return [
-      card('kpi-blue', 'Total Invoiced', rs(sumTotals(saved) - creditedInRange), `${saved.length} saved invoice${saved.length === 1 ? '' : 's'} · ${esc(rangeLabel)}${creditedInRange ? ` · less ${rs(creditedInRange)} credit notes` : ''}`),
+      card('kpi-blue', 'Total Invoiced', rs(sumTotals(saved) - creditedInRange), `${saved.length} saved invoice${saved.length === 1 ? '' : 's'} · ${esc(rangeLabel)}${creditedInRange > 0 ? ` · less ${rs(creditedInRange)} credit notes` : creditedInRange < 0 ? ` · plus ${rs(-creditedInRange)} debit notes` : ''}`),
       card('kpi-green', "This Month's Sales", rs(thisTotal), `${trend}`),
       card('kpi-violet', 'Average Invoice Value', rs(saved.length ? sumTotals(saved) / saved.length : 0), saved.length ? 'Per saved invoice' : 'No saved invoices'),
       card('kpi-rose', 'Top Customer', top ? esc(top.name) : '—', top ? `${rs(top.total)} · ${top.count} invoice${top.count === 1 ? '' : 's'}` : 'No customer data yet'),
@@ -4353,7 +4392,7 @@ function save() {
     const inTab = (invoice, tabKey) => invoiceKind(invoice) === tabKey || (tabKey === 'saved' && invoiceKind(invoice) === 'cancelled');
     const count = status => archivedInvoices.filter(invoice => inTab(invoice, status) && inDateRange(invoice, bounds)).length;
     const tab = (key, label) => `<button type="button" class="archive-tab ${archiveTab === key ? 'is-active' : ''}" role="tab" aria-selected="${archiveTab === key}" data-archive-tab="${key}">${label}<span class="archive-tab-count">${count(key)}</span></button>`;
-    return `<div class="archive-tabs" role="tablist" aria-label="Invoice type">${tab('saved', 'Saved Invoices')}${tab('draft', 'Draft Invoices')}${tab('quotation', 'Quotations')}${tab('creditnote', 'Credit Notes')}</div>`;
+    return `<div class="archive-tabs" role="tablist" aria-label="Invoice type">${tab('saved', 'Saved Invoices')}${tab('draft', 'Draft Invoices')}${tab('quotation', 'Quotations')}${tab('creditnote', 'Credit Notes')}${tab('debitnote', 'Debit Notes')}</div>`;
   }
 
   /* ---------- saved-invoice check: invoices saved before the fixes for the test report ----------
@@ -4407,8 +4446,8 @@ function save() {
       <div id="invoiceArchiveCheck">${savedInvoiceCheckHTML()}</div>
       <div class="invoice-archive-heading">
         <div>
-          <strong>${archiveTab === 'draft' ? 'Draft invoices' : archiveTab === 'quotation' ? 'Quotations' : archiveTab === 'creditnote' ? 'Credit notes' : 'Saved invoices'}</strong>
-          <div class="form-text">${archiveTab === 'creditnote' ? 'A credit note reduces a saved invoice: goods returned, a wrong rate, or a discount after the sale.' : archiveTab === 'quotation' ? 'Search by quotation number (for example QTN/25-26/001) or customer name.' : 'Search by invoice number (for example INV/25-26/0001) or customer name.'}</div>
+          <strong>${archiveTab === 'draft' ? 'Draft invoices' : archiveTab === 'quotation' ? 'Quotations' : archiveTab === 'creditnote' ? 'Credit notes' : archiveTab === 'debitnote' ? 'Debit notes' : 'Saved invoices'}</strong>
+          <div class="form-text">${archiveTab === 'creditnote' ? 'A credit note reduces a saved invoice: goods returned, a wrong rate, or a discount after the sale.' : archiveTab === 'debitnote' ? 'A debit note adds to a saved invoice: a rate that was too low, or an item or quantity that was not billed.' : archiveTab === 'quotation' ? 'Search by quotation number (for example QTN/25-26/001) or customer name.' : 'Search by invoice number (for example INV/25-26/0001) or customer name.'}</div>
         </div>
         <div class="customer-directory-tools">
           <label class="visually-hidden" for="invoiceArchiveSearch">Search invoices</label>
@@ -4416,7 +4455,7 @@ function save() {
             <input class="form-control form-control-sm invoice-archive-search" id="invoiceArchiveSearch" type="search" data-invoice-search value="${esc(archiveSearch)}" placeholder="Type invoice number or customer name">
             <svg class="directory-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg>
           </div>
-          ${archiveTab === 'creditnote' ? '<button type="button" class="btn btn-primary directory-add-btn" data-credit-note-new="">+ Credit note</button>' : ''}
+          ${archiveTab === 'creditnote' ? '<button type="button" class="btn btn-primary directory-add-btn" data-credit-note-new="">+ Credit note</button>' : archiveTab === 'debitnote' ? '<button type="button" class="btn btn-primary directory-add-btn" data-debit-note-new="">+ Debit note</button>' : ''}
           ${archiveTab === 'saved' ? `<select class="form-select form-select-sm customer-filter-select invoice-pay-filter" data-invoice-pay-filter aria-label="Payment status">${ARCHIVE_PAY_FILTERS.map(([value, label]) => `<option value="${value}" ${archivePayFilter === value ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}
         </div>
       </div>
@@ -4458,9 +4497,9 @@ function save() {
     const startIndex = (pagination.page - 1) * pagination.pageSize;
     const showPayment = archiveTab === 'saved';   // drafts and quotations have no payment status
     const rows = filtered.length
-      ? filtered.slice(startIndex, startIndex + pagination.pageSize).map(({ invoice, index }, position) => `<tr>
+      ? filtered.slice(startIndex, startIndex + pagination.pageSize).map(({ invoice, index }, position) => `<tr${invoice.status === 'cancelled' || isNoteCancelled(invoice) ? ' class="row-cancelled"' : ''}>
           <th scope="row" class="directory-row-number">${startIndex + position + 1}</th>
-          <td class="invoice-number-cell">${displayInvoiceNo(invoice)}${invoice.status === 'quotation' && invoice.snapshot?.convertedTo ? ` <span class="badge text-bg-success" title="Converted to invoice ${esc(invoice.snapshot.convertedTo)}">Invoiced</span>` : ''}${invoice.status === 'cancelled' ? '<div class="cn-against">Cancelled</div>' : ''}${invoice.status === 'creditnote' ? `<div class="cn-against">Against ${esc(invoice.snapshot?.creditNote?.against || '')}</div><div class="cn-against cn-reason">${esc(invoice.snapshot?.creditNote?.reasonText || '')}</div>` : ''}</td>
+          <td class="invoice-number-cell">${invoice.status === 'cancelled' || isNoteCancelled(invoice) ? `<s>${displayInvoiceNo(invoice)}</s> <span class="badge cancelled-badge">CANCELLED</span>` : displayInvoiceNo(invoice)}${invoice.status === 'quotation' && invoice.snapshot?.convertedTo ? ` <span class="badge text-bg-success" title="Converted to invoice ${esc(invoice.snapshot.convertedTo)}">Invoiced</span>` : ''}${invoice.status === 'creditnote' ? `<div class="cn-against">Against ${esc(invoice.snapshot?.creditNote?.against || '')}</div><div class="cn-against cn-reason">${esc(invoice.snapshot?.creditNote?.reasonText || '')}</div>` : ''}</td>
           <td>${esc(invoice.customerName)}</td>
           <td>${invoice.status === 'cancelled' ? `<s class="text-muted">${rs(invoice.total)}</s>` : rs(invoice.total)}</td>
           ${showPayment ? `<td class="invoice-payment-cell"><div class="pay-cell">${paymentCellHTML(invoice, index)}</div></td><td class="invoice-balance-cell">${balanceCellHTML(invoice)}</td>` : ''}
@@ -4468,8 +4507,10 @@ function save() {
           <td class="directory-row-actions">
             <div class="invoice-archive-actions">
               <button type="button" class="btn btn-sm btn-outline-primary" data-invoice-view="${index}">View</button>
+              ${invoice.status === 'saved' || (isNoteRecord(invoice) && !isNoteCancelled(invoice)) ? `<button type="button" class="btn btn-sm btn-outline-danger" data-invoice-cancel="${index}" title="A numbered document cannot be deleted. Cancel it instead: the number is kept.">Cancel</button>` : invoice.status === 'cancelled' || isNoteCancelled(invoice) ? `<button type="button" class="btn btn-sm btn-outline-success" data-invoice-restore="${index}" title="Bring this invoice back (its payments come back too).">Restore</button>` : ''}
               ${invoice.status === 'draft' ? '' : `<button type="button" class="btn btn-sm btn-outline-secondary" data-invoice-share="${index}">Share</button>`}
-              <button type="button" class="btn btn-sm btn-outline-danger" data-invoice-delete="${index}">Delete</button>
+              ${canDeleteRecord(invoice) ? `<button type="button" class="btn btn-sm btn-outline-danger" data-invoice-delete="${index}">Delete</button>` : ''}
+              ${SHOW_TEST_TOOLS && !canDeleteRecord(invoice) ? `<button type="button" class="btn btn-sm btn-outline-danger test-delete-btn" data-invoice-delete="${index}" data-test="1" title="For testing only: delete this numbered document for good. Removed before production." aria-label="Delete (testing only)">🗑</button>` : ''}
             </div>
           </td>
         </tr>`).join('')
@@ -4485,7 +4526,7 @@ function save() {
           <col class="invoice-date-column">
           <col class="invoice-actions-column">
         </colgroup>
-        <thead class="table-light"><tr><th scope="col">#</th>${sortHeader('invoice', 'invoiceNo', archiveTab === 'quotation' ? 'Quotation No.' : archiveTab === 'creditnote' ? 'Credit Note No.' : 'Invoice No.')}${sortHeader('invoice', 'customerName', 'Customer Name')}${sortHeader('invoice', 'total', 'Total Amount')}${showPayment ? sortHeader('invoice', 'payment', 'Payment') + sortHeader('invoice', 'balance', 'Balance due') : ''}${sortHeader('invoice', 'invoiceDate', archiveTab === 'quotation' ? 'Quotation Date' : archiveTab === 'creditnote' ? 'Credit Note Date' : 'Invoice Date')}<th scope="col">Actions</th></tr></thead>
+        <thead class="table-light"><tr><th scope="col">#</th>${sortHeader('invoice', 'invoiceNo', archiveTab === 'quotation' ? 'Quotation No.' : archiveTab === 'creditnote' ? 'Credit Note No.' : archiveTab === 'debitnote' ? 'Debit Note No.' : 'Invoice No.')}${sortHeader('invoice', 'customerName', 'Customer Name')}${sortHeader('invoice', 'total', 'Total Amount')}${showPayment ? sortHeader('invoice', 'payment', 'Payment') + sortHeader('invoice', 'balance', 'Balance due') : ''}${sortHeader('invoice', 'invoiceDate', archiveTab === 'quotation' ? 'Quotation Date' : archiveTab === 'creditnote' ? 'Credit Note Date' : archiveTab === 'debitnote' ? 'Debit Note Date' : 'Invoice Date')}<th scope="col">Actions</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
@@ -4568,20 +4609,25 @@ function save() {
       status.textContent = `Enter ${docWord === 'invoice' ? 'an' : 'a'} ${docWord} number before saving this ${docWord}.`;
       return false;
     }
+    if (!isQuote) {
+      const lock = filedBlockMessage(S.meta.date, 'saving an invoice with this date');
+      if (lock) { status.classList.add('text-danger'); status.textContent = lock; return false; }
+    }
     const matchesInvoiceNo = invoice => invoice.status !== 'draft' && invoice.invoiceNo.trim().toLowerCase() === invoiceNo.toLowerCase();
     const existingIndex = archivedInvoices.findIndex(matchesInvoiceNo);
     const isOverride = existingIndex !== -1;
     const existingWasDraft = isOverride && isQuote && archivedInvoices[existingIndex].status === 'quotation';
     if (isOverride && !isQuote) {
       const existing = archivedInvoices[existingIndex];
-      const notes = existing.status === 'saved' ? creditNotesFor(invoiceNo) : [];
+      const notes = existing.status === 'saved' ? [...creditNotesFor(invoiceNo), ...debitNotesFor(invoiceNo)] : [];
       const stop = existing.status === 'cancelled'
         ? `Invoice ${invoiceNo} is cancelled, so its number cannot be used again. Start a new invoice.`
-        : existing.status === 'creditnote' ? `${invoiceNo} is a credit note number. Use a different invoice number.`
-          : notes.length ? `Invoice ${invoiceNo} has credit note${notes.length === 1 ? '' : 's'} ${notes.map(n => n.invoiceNo).join(', ')}, so it cannot be changed. Make another credit note for any further correction.` : '';
-      if (stop) {
+        : existing.status === 'creditnote' || existing.status === 'debitnote' ? `${invoiceNo} is a ${existing.status === 'debitnote' ? 'debit' : 'credit'} note number. Use a different invoice number.`
+          : notes.length ? `Invoice ${invoiceNo} has credit or debit note${notes.length === 1 ? '' : 's'} ${notes.map(n => n.invoiceNo).join(', ')}, so it cannot be changed. Make another credit or debit note for any further correction.` : '';
+      const stopFiled = !stop && existing.status === 'saved' ? filedBlockMessage(existing.invoiceDate, 'changing this invoice') : '';
+      if (stop || stopFiled) {
         status.classList.add('text-danger');
-        status.textContent = stop;
+        status.textContent = stop || stopFiled;
         return false;
       }
     }
@@ -4744,9 +4790,11 @@ function save() {
     status.hidden = false;
   }
 
-  async function deleteArchivedInvoice(index) {
+  // Drafts and quotations have no GST number, so they can be deleted. A saved invoice, a cancelled one and a credit note keep their number (GST Rule 46: consecutive numbers).
+  function canDeleteRecord(record) { return record?.status === 'draft' || record?.status === 'quotation'; }
+  async function deleteArchivedInvoice(index, testOnly = false) {
     const invoice = archivedInvoices[index];
-    if (!invoice) return;
+    if (!invoice || !(canDeleteRecord(invoice) || (SHOW_TEST_TOOLS && testOnly))) return;
     try {
       await persistInvoiceArchive(archivedInvoices.filter((_, invoiceIndex) => invoiceIndex !== index));
       const entry = addToTrash('invoice', `${invoiceLabel(invoice)}${invoice.customerName ? ` · ${invoice.customerName}` : ''}`, invoice, index);
@@ -6202,12 +6250,13 @@ function sheetHTML(label) {
   const logoDiv = !st.showLogo ? '' : `<div class="logo">${imageSrc(s.logo) ? `<img src="${esc(imageSrc(s.logo))}" alt="Logo">` : ''}</div>`;
   const dateInput = (l, v, key) => `<input type="date" class="inv-date-input no-print" value="${v || ''}" data-meta="${key}" ${key === 'due' || key === 'valid' ? `min="${esc(m.date || '')}"` : ''} aria-label="${l}" title="Select ${l.toLowerCase()}"><span class="inv-date-text">${dt(v)}</span>`;
   const quote = isQuotation();
-  const creditNote = S.docType === 'creditnote' ? (S.creditNote || {}) : null;
-  const docTitle = creditNote ? L('CREDIT NOTE') : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE');
+  const creditNote = S.docType === 'creditnote' ? (S.creditNote || {}) : S.docType === 'debitnote' ? (S.debitNote || {}) : null;   // a credit or a debit note
+  const noteWord = S.docType === 'debitnote' ? 'Debit Note' : 'Credit Note';
+  const docTitle = creditNote ? L(noteWord.toUpperCase()) : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE');
   if (quote) label = '';
   const numberText = archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no);   // a draft has no number yet
   const metaItemsAll = creditNote
-    ? [[L('Credit Note No'), numberText, false], [L('Credit Note Date'), esc(dt(m.date)), false], [L('Against Invoice'), `${esc(creditNote.against || '')}${creditNote.againstDate ? ` <span class="cn-against-date">(${esc(dt(creditNote.againstDate))})</span>` : ''}`, false], [L('Place of Supply'), stName(m.pos), false], [L('Reason'), `${esc(L(creditNote.reasonText || ''))}${creditNote.note ? ` – ${esc(creditNote.note)}` : ''}`, false]]
+    ? [[L(noteWord + ' No'), numberText, false], [L(noteWord + ' Date'), esc(dt(m.date)), false], [L('Against Invoice'), `${esc(creditNote.against || '')}${creditNote.againstDate ? ` <span class="cn-against-date">(${esc(dt(creditNote.againstDate))})</span>` : ''}`, false], [L('Place of Supply'), stName(m.pos), false], [L('Reason'), `${esc(L(creditNote.reasonText || ''))}${creditNote.note ? ` – ${esc(creditNote.note)}` : ''}`, false]]
     : quote
     ? [[L('Quotation No'), numberText, false], [L('Quotation Date'), dateInput('Quotation Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Valid Until'), dateInput('Valid Until', m.valid, 'valid'), true]]
     : [[L(nonGst ? 'Bill No' : 'Invoice No'), numberText, false], [L(nonGst ? 'Bill Date' : 'Invoice Date'), dateInput(nonGst ? 'Bill Date' : 'Invoice Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Due Date'), dateInput('Due Date', m.due, 'due'), true]];
@@ -6408,8 +6457,8 @@ function sheetHTML(label) {
       ${watermark ? `<div class="inv-watermark ${watermark.cls}" aria-hidden="true">${watermark.text}</div>` : ''}
       <div class="rc-center rc-seller"><b class="rc-name">${esc(s.name)}</b>
         ${s.addr ? `<div>${ml(s.addr)}</div>` : ''}${s.mobile ? `<div>${L('Mobile:')} ${esc(s.mobile)}</div>` : ''}${sellerGstinShown(s) ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div>
-      <div class="rc-center rc-title">${S.docType === 'creditnote' ? L('CREDIT NOTE') : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE')}</div>
-      <div class="rc-block">${S.docType === 'creditnote' ? rcLine(L('Against Invoice'), esc(S.creditNote?.against || '')) : ''}${rcLine(S.docType === 'creditnote' ? L('Credit Note No') : quote ? L('Quotation No') : L(nonGst ? 'Bill No' : 'Invoice No'), archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no))}${rcLine(L('Date'), esc(dt(m.date)))}${m.pos && !nonGst ? rcLine(L('Place of Supply'), esc(stName(m.pos))) : ''}</div>
+      <div class="rc-center rc-title">${S.docType === 'creditnote' ? L('CREDIT NOTE') : S.docType === 'debitnote' ? L('DEBIT NOTE') : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE')}</div>
+      <div class="rc-block">${S.docType === 'creditnote' || S.docType === 'debitnote' ? rcLine(L('Against Invoice'), esc((S.creditNote || S.debitNote)?.against || '')) : ''}${rcLine(S.docType === 'creditnote' ? L('Credit Note No') : S.docType === 'debitnote' ? L('Debit Note No') : quote ? L('Quotation No') : L(nonGst ? 'Bill No' : 'Invoice No'), archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no))}${rcLine(L('Date'), esc(dt(m.date)))}${m.pos && !nonGst ? rcLine(L('Place of Supply'), esc(stName(m.pos))) : ''}</div>
       ${rcCustomer}
       <div class="rc-rule"></div>
       ${rcItems}
@@ -7054,10 +7103,11 @@ function fieldHTML(sec, [k, label, type, re]) {
     text: 'Enter one term per line'
   };
   let inp;
+  const lockedNo = sec === 'meta' && k === 'no';   // the invoice number is made by the app
   if (type === 'area') inp = `<textarea class="form-control" rows="4" placeholder="${placeholders[k] || `Enter ${label.toLowerCase()}`}" ${a}>${esc(v)}</textarea>`;
   else if (type === 'state') inp = `<select class="form-select" ${a}>${stateOpts(v)}</select>`;
   else if (type === 'file') inp = `<input class="form-control" type="file" accept="image/*" ${a}>${v ? `<button class="btn btn-sm btn-link px-0" data-clear="${sec}.${k}">Remove image</button>` : '<div class="form-text">Upload a logo or signature image.</div>'}`;
-  else inp = `<input class="form-control ${re && v && !re.test(String(v).toUpperCase()) ? 'is-invalid' : ''}" type="${type === 'date' ? 'date' : 'text'}"${type === 'email' || k === 'email' || /Email$/.test(k) ? ' inputmode="email"' : /^(mobile|phone)$|Phone$/.test(k) ? ' inputmode="tel"' : ''} value="${esc(v)}" aria-label="${esc(label)}" ${type !== 'date' ? `placeholder="${placeholders[k] || `Enter ${label.toLowerCase()}`}"` : `title="Select ${label.toLowerCase()}"`} ${a} ${re ? `data-re="${re === GST_RE ? 'g' : 'i'}"` : ''}>${re === GST_RE ? `<span class="gstin-hint d-block" data-gstin-hint>${gstinHintHTML(v)}</span>` : re ? '<div class="invalid-feedback">Format looks wrong. Check it before sending.</div>' : ''}`;
+  else inp = `<input class="form-control ${re && v && !re.test(String(v).toUpperCase()) ? 'is-invalid' : ''}" type="${type === 'date' ? 'date' : 'text'}"${type === 'email' || k === 'email' || /Email$/.test(k) ? ' inputmode="email"' : /^(mobile|phone)$|Phone$/.test(k) ? ' inputmode="tel"' : ''} value="${esc(v)}" aria-label="${esc(label)}" ${lockedNo ? 'readonly title="Invoice numbers are made automatically and cannot be changed"' : ''} ${type !== 'date' ? `placeholder="${placeholders[k] || `Enter ${label.toLowerCase()}`}"` : `title="Select ${label.toLowerCase()}"`} ${a} ${re ? `data-re="${re === GST_RE ? 'g' : 'i'}"` : ''}>${re === GST_RE ? `<span class="gstin-hint d-block" data-gstin-hint>${gstinHintHTML(v)}</span>` : re ? '<div class="invalid-feedback">Format looks wrong. Check it before sending.</div>' : ''}`;
   const hidden = sec === 'customer' && ['shippingPhone', 'shippingEmail'].includes(k) && S.customer.shipSame ? ' hidden' : '';
   return `<div class="mb-3"${hidden}><label class="form-label">${label}</label>${inp}</div>`;
 }
@@ -7066,21 +7116,24 @@ function numberingPreviewText() {
   return nextInvoiceNumber(S.meta.date || todayISO(), { includeCurrent: true });
 }
 
+// The turnover question: asked at setup, and kept on the Invoice Details tab. The answer is the same one as on the GST Return page.
+function turnoverQuestionHTML() {
+  const big = gstr1Settings.bigTurnover === true;
+  return `<div class="numbering-box" id="turnoverBox">
+    <div class="numbering-title">Last year's turnover</div>
+    <div class="form-text">Was your turnover in the last financial year (April to March) above ₹5 crore? If it was, GST needs a 6-digit HSN code on your items (4 digits are enough up to ₹5 crore), and you file GSTR-1 every month. A new business can give its expected turnover.</div>
+    <div class="turnover-choice mt-2">
+      <label class="form-check-inline"><input type="radio" class="form-check-input" name="turnoverBig" value="no" data-turnover-big ${big ? '' : 'checked'}> No, ₹5 crore or less</label>
+      <label class="form-check-inline ms-3"><input type="radio" class="form-check-input" name="turnoverBig" value="yes" data-turnover-big ${big ? 'checked' : ''}> Yes, above ₹5 crore</label>
+    </div>
+  </div>`;
+}
+
 function numberingSettingsHTML() {
   return `<div class="numbering-box" id="numberingBox">
     <div class="numbering-title">Invoice numbering</div>
-    <div class="form-check mb-2">
-      <input class="form-check-input" type="checkbox" id="numAuto" data-num="auto" ${numbering.auto ? 'checked' : ''}>
-      <label class="form-check-label" for="numAuto">Auto-number by financial year (April to March)</label>
-    </div>
-    <div class="row g-2 align-items-end">
-      <div class="col-12 col-md-6">
-        <label class="form-label small mb-0" for="numPrefix">Prefix</label>
-        <input class="form-control form-control-sm" id="numPrefix" data-num="prefix" maxlength="10" value="${esc(numbering.prefix)}" placeholder="INV">
-      </div>
-    </div>
-    <div class="form-text mt-2">Next number: <strong id="numPreview">${esc(numberingPreviewText())}</strong>. Numbers start at 001, grow to 4 digits after 999, and restart at 001 every April.</div>
-    <button class="btn btn-sm btn-outline-primary mt-2" type="button" data-num-apply>Use next number for this invoice</button>
+    <div class="form-text">Invoice numbers are made automatically, for example <strong>INV/26-27/001</strong>: they follow the financial year (April to March), start at 001 and start again every April. They cannot be changed, so a number is never repeated or left out by mistake.</div>
+    <div class="form-text mt-2">Next number: <strong id="numPreview">${esc(numberingPreviewText())}</strong></div>
     ${SHOW_TEST_TOOLS ? '<button class="btn btn-sm btn-outline-danger mt-2 ms-2" type="button" data-num-reset>Reset invoice number (testing)</button>' : ''}
   </div>`;
 }
@@ -7211,24 +7264,30 @@ function updateArchivePreviewHeader(record) {
         ${versions.map((v, i) => ({ v, i })).reverse().map(({ v, i }) => `<option value="${i}">Version before ${esc(dt(String(v.replacedAt || '').slice(0, 10)))} ${esc(new Date(v.replacedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }))} (${esc(rs(v.total))})</option>`).join('')}
       </select></label><div class="preview-version-note" data-preview-version-note hidden>You are looking at an earlier version. It is kept for your records only.</div>` : '';
   $('#btnCreditNoteFromInvoice').hidden = record.status !== 'saved';
+  $('#btnDebitNoteFromInvoice').hidden = record.status !== 'saved';
   $('#btnCancelInvoice').hidden = record.status !== 'saved';
   $('#btnRestoreInvoice').hidden = record.status !== 'cancelled';
+  $('#btnCancelInvoice').textContent = 'Cancel invoice'; $('#btnRestoreInvoice').textContent = 'Restore invoice';
   if (record.status === 'cancelled') {
     const info = record.snapshot?.cancelled || {};
     $('#invoicePreviewTitle').textContent = `Invoice ${record.invoiceNo} (cancelled)`;
-    $('#invoicePreviewIntro').textContent = `Cancelled on ${dt(info.date)}${info.reason ? ` · ${info.reason}` : ''}${info.note ? ` · ${info.note}` : ''}. It is not counted anywhere.`;
+    $('#invoicePreviewIntro').textContent = `Cancelled on ${dt(info.date)}${info.reason ? ` · ${info.reason}` : ''}${info.note ? ` · ${info.note}` : ''}. It is not counted anywhere.${auditText(record)}`;
     ['#btnSaveDraftArchivedInvoice', '#btnSavePrintDraftInvoice', '#btnEditArchivedInvoice', '#btnEditQuotation', '#btnConvertQuotation'].forEach(id => { $(id).hidden = true; });
     $('#btnPrintArchivedInvoice').hidden = false;
     $('#btnPrintArchivedInvoice').textContent = 'Print Invoice';
     return;
   }
-  if (record.status === 'creditnote') {
-    const info = record.snapshot?.creditNote || {};
-    $('#invoicePreviewTitle').textContent = `Credit note ${record.invoiceNo}`;
-    $('#invoicePreviewIntro').textContent = `Against invoice ${info.against || ''} for ${record.customerName || 'the customer'}${info.reasonText ? ` · ${info.reasonText}` : ''}.`;
+  if (record.status === 'creditnote' || record.status === 'debitnote') {
+    const debit = record.status === 'debitnote';
+    const info = (debit ? record.snapshot?.debitNote : record.snapshot?.creditNote) || {};
+    $('#invoicePreviewTitle').textContent = `${debit ? 'Debit' : 'Credit'} note ${record.invoiceNo}`;
+    const noteGone = isNoteCancelled(record), gone = record.snapshot?.cancelled || {};
+    $('#invoicePreviewIntro').textContent = noteGone ? `Cancelled on ${dt(gone.date)}${gone.reason ? ` · ${gone.reason}` : ''}${gone.note ? ` · ${gone.note}` : ''}. It is not counted anywhere.${auditText(record)}` : `Against invoice ${info.against || ''} for ${record.customerName || 'the customer'}${info.reasonText ? ` · ${info.reasonText}` : ''}.${auditText(record)}`;
+    $('#btnCancelInvoice').hidden = noteGone; $('#btnCancelInvoice').textContent = `Cancel ${debit ? 'debit' : 'credit'} note`;
+    $('#btnRestoreInvoice').hidden = !noteGone; $('#btnRestoreInvoice').textContent = `Restore ${debit ? 'debit' : 'credit'} note`;
     ['#btnSaveDraftArchivedInvoice', '#btnSavePrintDraftInvoice', '#btnEditArchivedInvoice', '#btnEditQuotation', '#btnConvertQuotation'].forEach(id => { $(id).hidden = true; });
     $('#btnPrintArchivedInvoice').hidden = false;
-    $('#btnPrintArchivedInvoice').textContent = 'Print Credit Note';
+    $('#btnPrintArchivedInvoice').textContent = debit ? 'Print Debit Note' : 'Print Credit Note';
     return;
   }
   const quote = record.status === 'quotation' || record.snapshot?.docType === 'quotation';
@@ -7331,10 +7390,16 @@ const GST_HSN_SEARCH_URL = 'https://services.gst.gov.in/services/searchhsnsac';
 const gstHsnLinkHTML = (text = 'Check on GST portal ↗') =>
   `<a class="hsn-check-link" href="${GST_HSN_SEARCH_URL}" target="_blank" rel="noopener noreferrer" title="Search the GST-approved HSN/SAC codes on services.gst.gov.in">${text}</a>`;
 // The hint under the HSN/SAC box: the format check the app can do itself, and the link for checking the code itself.
+// A GST seller whose yearly turnover is above ₹5 crore needs HSN codes of at least 6 digits (4 digits up to ₹5 crore).
+const hsnBigTurnover = () => businessTaxMode() === 'gst' && typeof gstr1Settings !== 'undefined' && gstr1Settings.bigTurnover === true;
+const hsnFormatOk = value => (hsnBigTurnover() ? /^(\d{6}|\d{8})$/ : /^(\d{4}|\d{6}|\d{8})$/).test(String(value || '').trim());
 function hsnHintHTML(value) {
   const code = String(value || '').trim();
-  const state = !code ? '' : /^(\d{4}|\d{6}|\d{8})$/.test(code) ? 'ok' : 'bad';
-  const text = state === 'ok' ? '✓ Format OK' : state === 'bad' ? 'Numbers only: 4, 6 or 8 digits' : '4, 6 or 8 digits';
+  const big = hsnBigTurnover();
+  const state = !code ? '' : hsnFormatOk(code) ? 'ok' : 'bad';
+  const text = state === 'ok' ? '✓ Format OK'
+    : big ? (state === 'bad' ? 'Your turnover is above ₹5 crore: enter 6 digits (numbers only)' : 'Your turnover is above ₹5 crore, so enter a 6-digit HSN code')
+    : state === 'bad' ? 'Numbers only: 4, 6 or 8 digits' : '4, 6 or 8 digits';
   return `<span class="hsn-hint ${state ? `is-${state}` : ''}" data-hsn-hint><span data-hsn-hint-text>${text}</span> · ${gstHsnLinkHTML()}</span>`;
 }
 
@@ -7433,7 +7498,7 @@ function openEditor(sec) {
           : sec === 'invoiceArchive' ? invoiceArchiveHTML()
           : sec === 'reports' ? reportsPageHTML()
           : sec === 'trash' ? trashPageHTML()
-          : (sec === 'meta' ? '<div class="meta-fields-grid">' : '') + SECT[sec][1].map(field => fieldHTML(sec, field)).join('') + (sec === 'meta' ? '</div>' + numberingSettingsHTML() : '');
+          : (sec === 'meta' ? '<div class="meta-fields-grid">' : '') + SECT[sec][1].map(field => fieldHTML(sec, field)).join('') + (sec === 'meta' ? '</div>' + numberingSettingsHTML() + (businessTaxMode() === 'gst' ? turnoverQuestionHTML() : '') : '');
   refreshCsvConnectionStatus();
   $('#edBody').innerHTML = `<section class="dashboard-card">${inSetup ? setupTabsHTML(sec) : ''}${content}</section>`;
   if (toSignature) {   // the signature is edited with the seller: open the active seller's Edit drawer
@@ -7503,7 +7568,8 @@ function renderSetupStep(message = '') {
   const fields = step.section === 'terms'
     ? termsEditor()
     : step.section === 'first' ? setupFirstInvoiceHTML()
-    : SECT[step.section][1].filter(field => step.only ? step.only.includes(field[0]) : !(step.exclude || []).includes(field[0])).map(field => fieldHTML(step.section, field)).join('');
+    : SECT[step.section][1].filter(field => step.only ? step.only.includes(field[0]) : !(step.exclude || []).includes(field[0])).map(field => fieldHTML(step.section, field)).join('')
+      + (setupStep === 0 ? turnoverQuestionHTML() : '');   // the turnover question comes with the business details
   const back = setupStep > 0 ? '<button class="btn btn-outline-secondary" type="button" data-setup-back>Back</button>' : '<span></span>';
   const forward = setupStep === SETUP_STEPS.length - 1
     ? '<button class="btn btn-primary" type="button" data-setup-finish>Create my first invoice</button>'
@@ -8015,6 +8081,10 @@ document.addEventListener('click', e => {   // Remove in the Edit drawer: cleare
   hint.textContent = 'Removed when you save';
   hint.classList.remove('is-set');
 });
+document.addEventListener('change', e => {   // "Is your yearly turnover above ₹5 crore?"
+  const choice = e.target?.closest?.('[data-turnover-big]');
+  if (choice) setBigTurnover(choice.value === 'yes');
+});
 document.addEventListener('input', e => {   // HSN/SAC hint: updates while typing
   const input = e.target;
   if (input?.name !== 'hsn') return;
@@ -8303,7 +8373,7 @@ document.addEventListener('click', async e => {
   }
   const archiveTabButton = t.closest('[data-archive-tab]');
   if (archiveTabButton) {
-    archiveTab = ['draft', 'quotation', 'creditnote'].includes(archiveTabButton.dataset.archiveTab) ? archiveTabButton.dataset.archiveTab : 'saved';
+    archiveTab = ['draft', 'quotation', 'creditnote', 'debitnote'].includes(archiveTabButton.dataset.archiveTab) ? archiveTabButton.dataset.archiveTab : 'saved';
     directoryPagination.invoice.page = 1;
     openEditor('invoiceArchive');
     return;
@@ -8321,20 +8391,30 @@ document.addEventListener('click', async e => {
     viewArchivedInvoice(Number(t.closest('[data-invoice-view]').dataset.invoiceView));
     return;
   }
+  if (t.closest('[data-invoice-restore]')) {
+    restoreCancelledInvoice(Number(t.closest('[data-invoice-restore]').dataset.invoiceRestore));
+    return;
+  }
+  if (t.closest('[data-invoice-cancel]')) {
+    openCancelInvoice(Number(t.closest('[data-invoice-cancel]').dataset.invoiceCancel));
+    return;
+  }
   if (t.closest('[data-invoice-delete]')) {
     const index = Number(t.closest('[data-invoice-delete]').dataset.invoiceDelete);
     const invoice = archivedInvoices[index];
     if (!invoice) return;
-    const notes = invoice.status === 'saved' ? creditNotesFor(invoice.invoiceNo) : [];
+    const testOnly = t.closest('[data-invoice-delete]').dataset.test === '1';
+    if (!canDeleteRecord(invoice) && !(SHOW_TEST_TOOLS && testOnly)) { showToast('A numbered invoice cannot be deleted, so the number series has no gaps. Cancel it instead.', { type: 'error' }); return; }
+    const notes = invoice.status === 'saved' ? [...creditNotesFor(invoice.invoiceNo), ...debitNotesFor(invoice.invoiceNo)] : [];
     if (notes.length) {
       showToast(`Invoice ${invoice.invoiceNo} has credit note${notes.length === 1 ? '' : 's'} ${notes.map(n => n.invoiceNo).join(', ')}. Delete ${notes.length === 1 ? 'it' : 'them'} first (Credit Notes tab).`, { type: 'error', duration: 8000 });
       return;
     }
     confirmDestructiveAction({
-      title: invoice.status === 'creditnote' ? 'Delete this credit note?' : 'Delete this invoice?',
+      title: invoice.status === 'creditnote' ? 'Delete this credit note?' : invoice.status === 'debitnote' ? 'Delete this debit note?' : 'Delete this invoice?',
       message: `${invoiceLabel(invoice)}${invoice.customerName ? ` for ${invoice.customerName}` : ''} will be deleted from invoices.csv.`,
-      confirmLabel: invoice.status === 'creditnote' ? 'Delete Credit Note' : 'Delete Invoice',
-      action: () => deleteArchivedInvoice(index)
+      confirmLabel: invoice.status === 'creditnote' ? 'Delete Credit Note' : invoice.status === 'debitnote' ? 'Delete Debit Note' : 'Delete Invoice',
+      action: () => deleteArchivedInvoice(index, testOnly)
     });
     return;
   }
