@@ -7126,6 +7126,7 @@ function turnoverQuestionHTML() {
       <label class="form-check-inline"><input type="radio" class="form-check-input" name="turnoverBig" value="no" data-turnover-big ${big ? '' : 'checked'}> No, ₹5 crore or less</label>
       <label class="form-check-inline ms-3"><input type="radio" class="form-check-input" name="turnoverBig" value="yes" data-turnover-big ${big ? 'checked' : ''}> Yes, above ₹5 crore</label>
     </div>
+    ${big ? einvoiceWarningHTML() : ''}
   </div>`;
 }
 
@@ -8083,7 +8084,11 @@ document.addEventListener('click', e => {   // Remove in the Edit drawer: cleare
 });
 document.addEventListener('change', e => {   // "Is your yearly turnover above ₹5 crore?"
   const choice = e.target?.closest?.('[data-turnover-big]');
-  if (choice) setBigTurnover(choice.value === 'yes');
+  if (!choice) return;
+  const yes = choice.value === 'yes';
+  setBigTurnover(yes);
+  document.querySelectorAll('#turnoverBox').forEach(box => { box.outerHTML = turnoverQuestionHTML(); });   // shows or hides the e-invoicing warning
+  if (yes) showToast(EINVOICE_WARNING, { type: 'info', duration: 12000 });
 });
 document.addEventListener('input', e => {   // HSN/SAC hint: updates while typing
   const input = e.target;

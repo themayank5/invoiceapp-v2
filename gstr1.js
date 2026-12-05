@@ -43,6 +43,9 @@ function saveGstr1Settings() {
 }
 // "Yearly turnover is above ₹5 crore": one answer, asked at setup and shown on the GST Return page. It sets the HSN digits
 // (6 instead of 4) and allows monthly filing only.
+// Above ₹5 crore the law needs e-invoicing (an IRN from the government portal). The app cannot do it: said plainly, wherever the turnover answer is "Yes".
+const EINVOICE_WARNING = 'Above ₹5 crore, GST needs e-invoicing: each invoice to a registered business must be reported to the government e-invoice portal to get an IRN. InvoiceGen cannot do this. Use the government e-invoice portal or your accountant, and do not rely on InvoiceGen invoices alone.';
+const einvoiceWarningHTML = () => `<div class="einvoice-warning" role="note"><strong>E-invoicing is not covered.</strong> ${EINVOICE_WARNING}</div>`;
 function setBigTurnover(on) {
   gstr1Settings.bigTurnover = Boolean(on);
   const switched = gstr1Settings.bigTurnover && gstr1Settings.frequency === 'quarterly';
@@ -339,6 +342,7 @@ function gstr1PageHTML() {
       ${data.gstins.length > 1 ? `<label class="gstr1-field">Business GSTIN<select class="form-select form-select-sm" data-gstr1-gstin>${data.gstins.map(g => `<option value="${esc(g)}" ${g === data.chosen ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>` : ''}
       <label class="gstr1-check"><input type="checkbox" class="form-check-input" data-gstr1-filed="${esc(period.id)}" ${gstr1Settings.filed.includes(period.id) ? 'checked' : ''}> I have filed ${f === 'quarterly' ? 'this quarter' : 'this month'} <span class="text-muted">(locks cancelling and changing documents dated in it)</span></label>
       <label class="gstr1-check"><input type="checkbox" class="form-check-input" data-gstr1-big ${gstr1Settings.bigTurnover ? 'checked' : ''}> Last financial year's turnover was above ₹5 crore <span class="text-muted">(monthly filing only, 6-digit HSN)</span></label>
+      ${gstr1Settings.bigTurnover ? einvoiceWarningHTML() : ''}
     </div>`;
   if (data.empty) return `${controls}<div class="gstr1-status is-empty">No saved invoices or credit notes in ${esc(period.label)}. Choose another ${f === 'quarterly' ? 'quarter' : 'month'}.</div>`;
 
