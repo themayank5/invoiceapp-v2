@@ -238,7 +238,7 @@ function settingsPayload() {
     language: uiLang,
     roundOffDefault,
     gstr1: gstr1Settings,
-    backup: { lastBackup: backupMeta.lastBackup, reminderDays: backupMeta.reminderDays }
+    backup: { lastBackup: backupMeta.lastBackup, reminderDays: backupMeta.reminderDays, protect: backupMeta.protect, autoOn: backupMeta.autoOn, autoLock: backupMeta.autoLock, autoDays: backupMeta.autoDays, autoKeep: backupMeta.autoKeep, lastAuto: backupMeta.lastAuto, autoFolderName: backupMeta.autoFolderName }
   };
 }
 

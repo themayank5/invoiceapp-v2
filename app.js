@@ -604,7 +604,14 @@ function loadBackupMeta() {
   return {
     lastBackup: typeof saved.lastBackup === 'string' ? saved.lastBackup : null,
     reminderDays: BACKUP_REMINDER_CHOICES.some(([value]) => value === days) ? days : 7,
-    snoozeUntil: typeof saved.snoozeUntil === 'string' ? saved.snoozeUntil : null
+    snoozeUntil: typeof saved.snoozeUntil === 'string' ? saved.snoozeUntil : null,
+    protect: saved.protect === true,     // lock new backups with a password (the password itself is never kept)
+    autoOn: saved.autoOn === true,       // automatic copies into a second folder (auto-backup.js)
+    autoLock: saved.autoLock === true,   // automatic copies are locked with a password (asked once each time the app is opened); a choice of its own, apart from the manual backup tick
+    autoDays: [1, 3, 7, 15, 30].includes(Number(saved.autoDays)) ? Number(saved.autoDays) : 1,
+    autoKeep: [5, 10, 20].includes(Number(saved.autoKeep)) ? Number(saved.autoKeep) : 10,
+    lastAuto: typeof saved.lastAuto === 'string' ? saved.lastAuto : null,
+    autoFolderName: typeof saved.autoFolderName === 'string' ? saved.autoFolderName : ''
   };
 }
 let backupMeta = loadBackupMeta();
@@ -651,15 +658,36 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-function backupFileName(prefix = 'invoice-backup') {
+function backupFileName(prefix = 'invoice-backup', ext = 'zip') {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
-  return `${prefix}-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.zip`;
+  return `${prefix}-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.${ext}`;
 }
 
-async function downloadBackup({ safety = false } = {}) {
-  const blob = await buildBackupZip();
-  downloadBlob(blob, backupFileName(safety ? 'before-restore' : 'invoice-backup'));
+// The window that asks for the password when backups are locked. Returns { password } ('' = no password) or { cancelled: true }.
+async function backupPasswordForNewBackup(title = 'Lock this backup with a password') {
+  if (!backupMeta.protect) return { password: '' };
+  const password = await askBackupPassword({ title, text: 'The backup file can then be opened only with this app and this password.', button: 'Back up', confirm: true });
+  return password === null ? { cancelled: true } : { password };
+}
+
+// The backup as a file (a Blob): the ZIP, or the ZIP locked with the password. Used for the download and for the automatic copies.
+async function makeBackupFile(password = '') {
+  let blob = await buildBackupZip();
+  if (password) {
+    // Lock it, then open it again with the password to be sure the file is good before the user trusts it.
+    blob = await encryptBackup(blob, password);
+    try { await JSZip.loadAsync(await decryptBackup(blob, password)); }
+    catch { throw new Error('The locked backup could not be checked, so nothing was saved. Try again.'); }
+  }
+  return { blob, ext: password ? BACKUP_PROTECTED_EXT : 'zip' };
+}
+
+let backupBusy = 0;   // above 0 while a restore runs: the automatic copy waits
+
+async function downloadBackup({ safety = false, password = '' } = {}) {
+  const { blob, ext } = await makeBackupFile(password);
+  downloadBlob(blob, backupFileName(safety ? 'before-restore' : 'invoice-backup', ext));
   if (!safety) {
     backupMeta.lastBackup = new Date().toISOString();
     backupMeta.snoozeUntil = null;
@@ -678,12 +706,15 @@ function setBackupStatus(message, type = '') {
 
 async function runBackupFromPage() {
   if (!backupDatabaseConnected()) { setBackupStatus('Connect the database first, then back up.', 'text-danger'); return; }
+  const choice = await backupPasswordForNewBackup();
+  if (choice.cancelled) { setBackupStatus('Backup cancelled. Nothing was saved.'); return; }
   setBackupStatus('Preparing your backup…');
   try {
-    await downloadBackup();
-    setBackupStatus('Backup downloaded. Keep the ZIP somewhere safe, such as a pen drive or cloud drive.', 'text-success');
-    const last = $('#backupLastText');
-    if (last) last.textContent = backupLastText();
+    await downloadBackup({ password: choice.password });
+    setBackupStatus(choice.password
+      ? 'Backup downloaded and locked with your password. Keep the file somewhere safe, and keep the password safe too: nobody can recover it.'
+      : 'Backup downloaded. Keep the ZIP somewhere safe, such as a pen drive or cloud drive.', 'text-success');
+    updateBackupHero();
   } catch (error) {
     console.error('Backup failed.', error);
     setBackupStatus(error.message || 'Could not create the backup.', 'text-danger');
@@ -723,14 +754,74 @@ async function writeFileBytes(handle, data) {
   }
 }
 
+// Opens a locked backup with its password and saves it as a plain ZIP, so the CSV files can be looked at (for example in Excel).
+// Nothing in the data folder changes, and no database needs to be connected.
+async function unlockBackupToZip(file) {
+  if (!file) return;
+  if (typeof JSZip === 'undefined') { setBackupStatus('The ZIP library could not be loaded. Check your internet connection and reload.', 'text-danger'); return; }
+  if (!(await backupLooksProtected(file))) { setBackupStatus('That file is not a locked backup. A .zip backup can be opened directly.', 'text-danger'); return; }
+  let plain = null;
+  const opened = await askBackupPassword({
+    title: 'Unlock this backup', text: 'Enter the password you chose when you made this backup. A plain ZIP is then saved, and your data in the app is not changed.', button: 'Unlock',
+    check: async password => {
+      try { plain = await decryptBackup(file, password); return ''; } catch (failure) { return failure.message; }
+    }
+  });
+  if (opened === null) { setBackupStatus('Unlock cancelled. Nothing was saved.'); return; }
+  let summary = '';
+  try {
+    const zip = await JSZip.loadAsync(plain);
+    const parts = [];
+    for (const [kind, noun] of [['customers', 'customers'], ['items', 'items'], ['invoices', 'invoices']]) {
+      const entry = zip.file(new RegExp(`(^|/)${kind}\\.csv$`, 'i'))[0];
+      if (!entry) continue;
+      const result = BACKUP_PARSERS[kind](await entry.async('string'));
+      const list = Array.isArray(result) ? result : result?.[kind];   // invoices come back as a list; customers and items inside an object
+      if (Array.isArray(list)) parts.push(`${list.length} ${noun}`);
+    }
+    const settingsEntry = zip.file(/(^|\/)app-settings\.json$/i)[0];
+    let made = '';
+    if (settingsEntry) {
+      try {
+        const created = JSON.parse(await settingsEntry.async('string')).createdAt;
+        if (created) made = new Date(created).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      } catch { /* no date in the backup */ }
+    }
+    summary = `Unlocked backup${made ? ` from ${made}` : ''}: ${parts.length ? parts.join(', ') : 'data files'}.`;
+  } catch {
+    setBackupStatus('The password was right, but the backup inside could not be read.', 'text-danger');
+    return;
+  }
+  downloadBlob(plain, file.name.replace(/\.igbackup$/i, '') + '-unlocked.zip');
+  setBackupStatus(`${summary} A plain ZIP was downloaded: keep it safe and delete it when you are done.`, 'text-success');
+}
+
 async function restoreFromBackup(file) {
+  backupBusy++;
+  try { await restoreFromBackupNow(file); } finally { backupBusy--; }
+}
+
+async function restoreFromBackupNow(file) {
   if (!file) return;
   if (!backupDatabaseConnected()) { setBackupStatus('Connect the database first. The backup is restored into the connected CSV folder.', 'text-danger'); return; }
   if (typeof JSZip === 'undefined') { setBackupStatus('The ZIP library could not be loaded. Check your internet connection and reload.', 'text-danger'); return; }
   setBackupStatus('Reading the backup…');
   let zip;
+  let restorePassword = '';   // set when the backup was locked: the safety copy is then locked with it too
   try {
-    zip = await JSZip.loadAsync(file);
+    let source = file;
+    if (await backupLooksProtected(file)) {
+      setBackupStatus('');
+      const opened = await askBackupPassword({
+        title: 'This backup is locked', text: 'Enter the password you chose when you made this backup.', button: 'Open backup',
+        check: async password => {
+          try { source = await decryptBackup(file, password); restorePassword = password; return ''; }
+          catch (failure) { return failure.message; }
+        }
+      });
+      if (opened === null) { setBackupStatus('Restore cancelled. Nothing was changed.'); return; }
+    }
+    zip = await JSZip.loadAsync(source);
   } catch (error) {
     setBackupStatus('That file is not a valid ZIP backup.', 'text-danger');
     return;
@@ -793,8 +884,8 @@ async function restoreFromBackup(file) {
     + (missing.length ? `\nNot in the backup, so left as they are: ${missing.map(kind => `${kind}.csv`).join(', ')}.` : '')
     + numbersNote
     + (settings?.templates ? (restoreTemplates ? '\nTemplate settings will be replaced by the ones in the backup.' : '\nYour template settings are kept as they are.') : '')
-    + '\nYour numbering settings (prefix and so on) are kept as they are.'
-    + '\n\nYour current data is downloaded first as a safety copy, and if anything fails while restoring, your current files are put back.';
+    + '\nYour invoice numbering is kept as it is.'
+    + '\n\nYour current data is downloaded first as a safety copy' + (restorePassword || backupMeta.protect ? ' (locked with a password too)' : '') + ', and if anything fails while restoring, your current files are put back.';
   if (!confirm(message)) { setBackupStatus('Restore cancelled. Nothing was changed.'); return; }
 
   // 1. Before changing anything: make sure every file can be written, and remember exactly what it holds now.
@@ -816,11 +907,19 @@ async function restoreFromBackup(file) {
     return;
   }
 
+  // The safety copy is locked when this backup was locked (same password) or when locking is switched on.
+  let safetyPassword = restorePassword;
+  if (!safetyPassword && backupMeta.protect) {
+    const safetyChoice = await backupPasswordForNewBackup('Lock the safety copy with a password');
+    if (safetyChoice.cancelled) { setBackupStatus('Restore cancelled. Nothing was changed.'); return; }
+    safetyPassword = safetyChoice.password;
+  }
+
   // 2. Safety copy, then write the files. If anything fails, the files already written are put back.
   const written = [];
   try {
     setBackupStatus('Saving a safety copy of your current data…');
-    await downloadBackup({ safety: true });
+    await downloadBackup({ safety: true, password: safetyPassword });
     setBackupStatus('Restoring…');
     if (imageFiles.length && csvDirectoryHandle) await writeImageFiles(imageFiles);   // pictures first; they are named by their content, so adding them is harmless
     for (const kind of found) {
@@ -901,29 +1000,78 @@ async function reloadDataFromCsvHandles() {
   refreshCsvConnectionStatus();
 }
 
+// Backup state for the page: no backup yet, due (older than the reminder, or 30 days when the reminder is off) or up to date.
+// Automatic backup is working (on, with a folder chosen): the reminder then runs quietly as a safety net at a fixed 7 days,
+// and its setting is hidden. The user's own choice is kept for when automatic backup is off.
+const backupAutoActive = () => backupMeta.autoOn === true && Boolean(backupMeta.autoFolderName);
+const backupReminderDays = () => (backupAutoActive() ? 7 : backupMeta.reminderDays);
+// Shows or hides the Backup reminder card (and gives the Restore card its two-row height only when the card is there).
+function syncBackupReminderCard() {
+  const card = document.getElementById('backupReminderCard');
+  if (!card) return;
+  card.hidden = backupAutoActive();
+  document.getElementById('backupRestoreCard')?.classList.toggle('backup-restore', !card.hidden);
+  updateBackupReminder();   // the safety-net interval may have changed
+  if (typeof updateBackupHero === 'function') updateBackupHero();
+}
+function backupState() {
+  if (!backupMeta.lastBackup) return ['none', 'No backup yet'];
+  const limit = backupReminderDays() > 0 ? backupReminderDays() : 30;
+  return backupDaysSince(backupMeta.lastBackup) >= limit ? ['due', 'Backup due'] : ['ok', 'Up to date'];
+}
+// Refreshes the status line, the coloured label and the card colour after a backup.
+function updateBackupHero() {
+  const last = $('#backupLastText');
+  if (last) last.textContent = backupLastText();
+  const [state, label] = backupState();
+  const pill = $('#backupPill');
+  if (pill) { pill.className = `backup-pill is-${state}`; pill.textContent = label; }
+  const hero = $('#backupHero');
+  if (hero) hero.className = `backup-hero backup-wide is-${state}`;
+}
+const BACKUP_ICONS = {
+  save: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  unlock: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>',
+  flask: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 18l-5-9V3"/></svg>'
+};
 function backupPageHTML() {
   const connected = backupDatabaseConnected();
+  const [state, stateLabel] = backupState();
   return `<div class="backup-page">
     ${connected ? '' : '<div class="alert alert-warning" role="status">Connect the database first (Database, bottom of the left menu). Backup and restore work on the connected CSV files.</div>'}
-    <div class="backup-card">
-      <h2>Back up your data</h2>
-      <p>Your CSV files are your only database. One backup is a single ZIP that holds all six CSV files (customers, items, seller, bank, terms, invoices) plus your template and numbering settings.</p>
-      <p class="backup-last" id="backupLastText">${esc(backupLastText())}</p>
-      <button type="button" class="btn btn-primary" data-backup-now ${connected ? '' : 'disabled'}>Download backup (ZIP)</button>
+    <div class="backup-info backup-wide">
+      <div class="backup-info-icon" aria-hidden="true">${BACKUP_ICONS.clock}</div>
+      <div>
+        <h2>Keep your records for 72 months</h2>
+        <p>GST law (Section 36) says you must keep your invoices, credit and debit notes, purchase bills and other records for 72 months (6 years) after the due date of the annual return for that year. A tax officer can ask for any invoice in this period.</p>
+        <p>Your records are only on this computer. Keep a backup copy on a pen drive or a cloud drive too, and do not throw old backups away.</p>
+      </div>
     </div>
-    <div class="backup-card">
+    <div class="backup-hero backup-wide is-${state}" id="backupHero">
+      <div class="backup-hero-icon" aria-hidden="true">${BACKUP_ICONS.save}</div>
+      <div class="backup-hero-main">
+        <div class="backup-hero-top"><h2>Back up your data</h2><span class="backup-pill is-${state}" id="backupPill">${stateLabel}</span></div>
+        <p class="backup-hero-text">One backup file holds your customers, items, sellers, bank details, terms, invoices, payments, purchases, expenses and settings.</p>
+        <p class="backup-last" id="backupLastText">${esc(backupLastText())}</p>
+        <label class="backup-protect"><input type="checkbox" class="form-check-input" data-backup-protect ${backupMeta.protect ? 'checked' : ''}><span><strong>Protect the backup with a password</strong><small>Recommended when the backup is kept on a pen drive, a shared computer or an email. It can then be opened only with this app and your password. If you forget the password, nobody can open the backup.</small></span></label>
+        <button type="button" class="btn btn-primary backup-hero-btn" data-backup-now ${connected ? '' : 'disabled'}>Download backup (ZIP)</button>
+      </div>
+    </div>
+    <div class="backup-card backup-wide backup-auto" id="autoBackupBox"></div>
+    <div class="backup-card ${backupAutoActive() ? '' : 'backup-restore'}" id="backupRestoreCard">
       <h2>Restore from a backup</h2>
-      <p>Choose a ZIP made by this app. It replaces the data in the connected CSV files. Your current data is saved as a safety ZIP first, the backup is checked before anything is written, and if a file cannot be written your current files are put back.</p>
-      <input class="form-control" type="file" accept=".zip,application/zip" data-backup-restore ${connected ? '' : 'disabled'} aria-label="Choose backup ZIP">
+      <p>Choose a backup made by this app (a ZIP, or a locked .igbackup file). It replaces the data in the connected CSV files.</p>
+      <label class="upload-drop backup-drop ${connected ? '' : 'is-disabled'}" for="backupRestoreFile"><input type="file" class="upload-input" id="backupRestoreFile" accept=".zip,.igbackup,application/zip" data-backup-restore ${connected ? '' : 'disabled'} aria-label="Choose backup ZIP">${UPLOAD_ICON}<strong>Choose a backup file</strong><span>or drop it here</span></label>
+      <ol class="backup-steps">
+        <li>The backup is checked before anything is written.</li>
+        <li>Your current data is saved as a safety copy first.</li>
+        <li>If a file cannot be written, your current files are put back.</li>
+      </ol>
       <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="backupRestoreSettings" checked><label class="form-check-label" for="backupRestoreSettings">Also restore my template settings (default template, colours)</label></div>
       <p class="backup-note">Invoice numbering is never taken from a backup. The next numbers follow the highest number already used, so a number is never given twice.</p>
     </div>
-    <div class="backup-card">
-      <h2>Keep your records for 72 months</h2>
-      <p>GST law (Section 36) says you must keep your invoices, credit and debit notes, purchase bills and other records for 72 months (6 years) after the due date of the annual return for that year. A tax officer can ask for any invoice in this period.</p>
-      <p>Your records are only on this computer. Keep a backup copy on a pen drive or a cloud drive too, and do not throw old backups away.</p>
-    </div>
-    <div class="backup-card">
+    <div class="backup-card" id="backupReminderCard" ${backupAutoActive() ? 'hidden' : ''}>
       <h2>Backup reminder</h2>
       <p>Show a reminder at the top of the app when the last backup is older than:</p>
       <select class="form-select form-select-sm backup-reminder-select" data-backup-reminder-days aria-label="Backup reminder">
@@ -931,13 +1079,20 @@ function backupPageHTML() {
       </select>
       <p class="backup-note">We suggest keeping this reminder on: your records are only safe when a copy is kept somewhere else.</p>
     </div>
-    <div class="backup-card">
-      <h2>Sample data</h2>
-      <p>Want to see every feature with example data? Download the sample folder, unzip it and connect it. It has a sample business, customers, items, invoices, quotations and drafts, all made up.</p>
-      <div class="d-flex flex-wrap gap-2">
-        <a class="btn btn-outline-primary" href="${SAMPLE_ZIP_URL}" download>⬇ Download sample data (.zip)</a>
+    <div class="backup-card backup-unlock">
+      <div class="backup-unlock-head"><div class="backup-sample-icon" aria-hidden="true">${BACKUP_ICONS.unlock}</div><h2>Look inside a locked backup</h2></div>
+      <p>Have a locked .igbackup file and want to see the data without restoring it? Unlock it with its password to get a plain ZIP. Open its CSV files in Excel or send them to your accountant. Your data in the app is not changed.</p>
+      <p class="backup-note">The unlocked ZIP has no password, so keep it safe and delete it when you are done.</p>
+      <label class="btn btn-outline-primary upload-btn backup-unlock-btn"><input type="file" class="upload-input" accept=".igbackup" data-backup-unlock aria-label="Choose a locked backup to unlock">${UPLOAD_ICON}<span>Unlock a backup…</span></label>
+    </div>
+    <div class="backup-card backup-wide backup-sample">
+      <div class="backup-sample-icon" aria-hidden="true">${BACKUP_ICONS.flask}</div>
+      <div class="backup-sample-text">
+        <h2>Sample data</h2>
+        <p>Want to see every feature with example data? Download the sample folder, unzip it and connect it. It has a sample business, customers, items, invoices, quotations and drafts, all made up.</p>
+        <p class="backup-note">The sample is a separate folder: connecting it does not change your own data folder. Disconnect it to come back here.</p>
       </div>
-      <p class="backup-note">The sample is a separate folder: connecting it does not change your own data folder. Disconnect it to come back here.</p>
+      <a class="btn btn-outline-primary" href="${SAMPLE_ZIP_URL}" download>⬇ Download sample data (.zip)</a>
     </div>
     <div class="backup-status" id="backupStatus" role="status" hidden></div>
   </div>`;
@@ -946,13 +1101,15 @@ function backupPageHTML() {
 function updateBackupReminder() {
   const banner = $('#backupReminder');
   if (!banner) return;
-  const days = backupMeta.reminderDays;
+  const days = backupReminderDays();
   const snoozed = backupMeta.snoozeUntil && new Date(backupMeta.snoozeUntil).getTime() > Date.now();
   const due = !backupMeta.lastBackup || backupDaysSince(backupMeta.lastBackup) >= days;
   const show = backupDatabaseConnected() && !sampleModeOn() && days > 0 && due && !snoozed && edSec !== 'backup';   // no reminder for the sample folder
   banner.hidden = !show;
   if (!show) return;
-  $('#backupReminderText').textContent = backupMeta.lastBackup
+  $('#backupReminderText').textContent = backupAutoActive() && backupMeta.lastBackup
+    ? `Automatic backup has not saved a copy for ${backupDaysSince(backupMeta.lastBackup)} days. Check the backup folder, or back up now.`
+    : backupMeta.lastBackup
     ? `Time to back up: your last backup was ${backupDaysSince(backupMeta.lastBackup)} days ago. Your CSV files are your only copy of your data. GST law needs records kept for 72 months (6 years).`
     : 'You have not backed up yet. Your CSV files are your only copy of your data. GST law needs records kept for 72 months (6 years).';
 }
@@ -962,10 +1119,11 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-backup-reminder-now]')) {
     const button = e.target.closest('[data-backup-reminder-now]');
     button.disabled = true;
-    downloadBackup().catch(error => alert(error.message || 'Could not create the backup.')).finally(() => {
-      button.disabled = false;
-      updateBackupReminder();
-    });
+    backupPasswordForNewBackup().then(choice => (choice.cancelled ? null : downloadBackup({ password: choice.password })))
+      .catch(error => alert(error.message || 'Could not create the backup.')).finally(() => {
+        button.disabled = false;
+        updateBackupReminder();
+      });
     return;
   }
   if (e.target.closest('[data-backup-reminder-later]')) {
@@ -979,11 +1137,19 @@ document.addEventListener('change', e => {
     const file = e.target.files[0];
     e.target.value = '';
     restoreFromBackup(file);
+  } else if (e.target.matches('[data-backup-unlock]')) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    unlockBackupToZip(file);
+  } else if (e.target.matches('[data-backup-protect]')) {
+    backupMeta.protect = e.target.checked;
+    saveBackupMeta();
   } else if (e.target.matches('[data-backup-reminder-days]')) {
     backupMeta.reminderDays = Number(e.target.value);
     backupMeta.snoozeUntil = null;
     saveBackupMeta();
     updateBackupReminder();
+    updateBackupHero();
   }
 });
 
@@ -7524,6 +7690,8 @@ function openEditor(sec) {
   }
   if (sec === 'invoiceTemplates') fitTemplatePreviews();
   updateBackupReminder();
+  if (sec === 'backup' && typeof renderAutoBackupBox === 'function') renderAutoBackupBox();
+  if (typeof updateAutoBackupNotice === 'function') updateAutoBackupNotice();
   // The CSV import panel is hidden by default. A "Show CSV import" button in the top right of the "Add …" card opens it inside that card, under the form fields.
   const csvImportControls = $('#edBody .customer-import-controls');
   const addHeading = $('#edBody .customer-add-form .customer-directory-heading');

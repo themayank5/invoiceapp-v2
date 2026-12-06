@@ -247,6 +247,14 @@
       </span>
     </div>
 
+    <div class="backup-reminder no-print" id="autoBackupNotice" role="alert" hidden>
+      <span id="autoBackupNoticeText"></span>
+      <span class="backup-reminder-actions">
+        <button type="button" class="btn btn-sm btn-light" data-auto-now>Allow access</button>
+        <button type="button" class="btn btn-sm btn-link" data-auto-later>Not now</button>
+      </span>
+    </div>
+
     <div class="storage-warning no-print" id="storageWarning" role="alert" hidden>
       <strong>Your work could not be kept in this browser.</strong> Browser storage is full (a very large logo or signature is the usual cause), so what you see on screen will be lost if you refresh. Save the invoice to the database now, or use a smaller logo or signature.
     </div>
@@ -923,6 +931,7 @@
   <script src="lib/qrcode.min.js"></script>
   <script src="lib/html2pdf.bundle.min.js"></script>
   <script src="lib/jszip.min.js"></script>
+  <script src="backup-crypto.js"></script>
   <script src="i18n.js"></script>
   <script src="folder-data.js"></script>
   <script src="payments.js"></script>
@@ -932,6 +941,7 @@
   <script src="expenses.js"></script>
   <script src="gstr1.js"></script>
   <script src="app.js"></script>
+  <script src="auto-backup.js"></script>
 </body>
 
 </html>

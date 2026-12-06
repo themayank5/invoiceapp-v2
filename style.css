@@ -9767,3 +9767,146 @@ tr.row-cancelled .invoice-number-cell s, tr.row-cancelled td s { text-decoration
 /* composition scheme wording on the bill */
 .composition-note { margin: 0 0 8px; padding: 6px 10px; border: 1px solid currentColor; border-radius: 4px; font-size: 12px; font-weight: 700; text-align: center; line-height: 1.4; }
 .rc-center.composition-note { border: 0; padding: 4px 0; font-size: 11px; }
+
+/* Backup & Restore page: a status card on top, then the other cards */
+.backup-page { gap: 18px; }
+.backup-wide { grid-column: 1 / -1; }
+.backup-hero { display: flex; align-items: flex-start; gap: 18px; padding: 20px 22px; border: 1px solid #e2e8f0; border-left-width: 5px; border-radius: 12px; background: #fff; }
+.backup-hero.is-ok { border-left-color: #16a34a; }
+.backup-hero.is-due { border-left-color: #f59e0b; background: #fffbeb; }
+.backup-hero.is-none { border-left-color: #dc2626; background: #fef2f2; }
+.backup-hero-icon { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: #eff6ff; color: #2563eb; }
+.backup-hero.is-ok .backup-hero-icon { background: #dcfce7; color: #15803d; }
+.backup-hero.is-due .backup-hero-icon { background: #fef3c7; color: #b45309; }
+.backup-hero.is-none .backup-hero-icon { background: #fee2e2; color: #b91c1c; }
+.backup-hero-main { flex: 1 1 auto; min-width: 0; }
+.backup-hero-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 4px; }
+.backup-hero-top h2 { margin: 0; font-size: 1.2rem; font-weight: 700; }
+.backup-hero-text { margin: 0 0 6px; color: #475569; font-size: 0.92rem; }
+.backup-hero .backup-last { margin: 0; font-size: 0.92rem; }
+.backup-hero-btn { flex: none; padding: 10px 20px; font-weight: 600; white-space: nowrap; }
+.backup-pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.5; }
+.backup-pill.is-ok { background: #dcfce7; color: #166534; }
+.backup-pill.is-due { background: #fef3c7; color: #92400e; }
+.backup-pill.is-none { background: #fee2e2; color: #991b1b; }
+.backup-info { display: flex; gap: 14px; padding: 16px 18px; border: 1px solid #bfdbfe; border-radius: 12px; background: #eff6ff; }
+.backup-info-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #dbeafe; color: #1d4ed8; }
+.backup-info h2 { margin: 0 0 4px; font-size: 1.02rem; font-weight: 700; color: #1e3a8a; }
+.backup-info p { margin: 0 0 6px; color: #334155; font-size: 0.9rem; line-height: 1.5; }
+.backup-info p:last-child { margin-bottom: 0; }
+.backup-card { border-radius: 12px; }
+.backup-drop { margin: 4px 0 12px; }
+.backup-drop.is-disabled { opacity: .55; cursor: not-allowed; }
+.backup-drop.is-disabled .upload-input { cursor: not-allowed; }
+.backup-steps { margin: 0 0 10px; padding-left: 20px; color: #475569; font-size: 0.88rem; line-height: 1.6; }
+.backup-sample { display: flex; align-items: center; gap: 16px; background: #f8fafc; }
+.backup-sample-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #e2e8f0; color: #475569; }
+.backup-sample-text { flex: 1 1 auto; min-width: 0; }
+.backup-sample-text h2 { margin-bottom: 4px; }
+.backup-sample-text p { margin-bottom: 4px; }
+.backup-sample .btn { flex: none; white-space: nowrap; }
+@media (max-width: 767.98px) {
+  .backup-hero { flex-wrap: wrap; padding: 16px; gap: 12px 14px; }
+  .backup-hero-main { flex-basis: calc(100% - 70px); }
+  .backup-hero-btn { width: 100%; }
+  .backup-info { padding: 14px; gap: 12px; }
+  .backup-sample { flex-wrap: wrap; }
+  .backup-sample .btn { width: 100%; }
+}
+
+/* Password protection for backups */
+.backup-protect { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 0; padding: 10px 12px; border: 1px dashed #cbd5e1; border-radius: 8px; background: rgba(255, 255, 255, .7); cursor: pointer; }
+.backup-protect .form-check-input { flex: none; margin: 3px 0 0; width: 18px; height: 18px; }
+.backup-protect span { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 0.92rem; color: #0f172a; }
+.backup-protect small { color: #64748b; font-size: 0.82rem; line-height: 1.45; }
+.backup-pw-dialog { width: min(420px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 14px; box-shadow: 0 20px 60px rgba(15, 23, 42, .35); color: #0f172a; }
+.backup-pw-dialog::backdrop { background: rgba(15, 23, 42, .5); }
+.backup-pw-form { padding: 20px 22px; }
+.backup-pw-title { margin: 0 0 6px; font-size: 1.1rem; font-weight: 700; }
+.backup-pw-text { margin: 0 0 12px; color: #475569; font-size: 0.9rem; line-height: 1.5; }
+.backup-pw-field { margin: 0 0 12px; }
+.backup-pw-field label { display: block; margin: 0; font-size: 0.85rem; font-weight: 600; color: #334155; }
+.backup-pw-wrap { position: relative; margin-top: 4px; }
+.backup-pw-wrap .form-control { padding-right: 46px; font-weight: 400; }
+.backup-pw-wrap .form-control.is-invalid { background-image: none; }   /* the eye button sits where Bootstrap would draw its own warning icon */
+.backup-pw-eye { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #64748b; cursor: pointer; }
+.backup-pw-eye:hover { background: #e2e8f0; color: #0f172a; }
+.backup-pw-eye:focus-visible { outline: 3px solid rgba(37, 99, 235, .35); }
+.backup-pw-hint { margin-top: 4px; color: #b91c1c; font-size: 0.82rem; font-weight: 600; }
+.backup-pw-hint[hidden] { display: none; }
+.backup-pw-warning { margin: 0 0 10px; padding: 8px 10px; border: 1px solid #fcd34d; border-radius: 8px; background: #fffbeb; color: #78350f; font-size: 0.84rem; line-height: 1.45; }
+.backup-pw-error { margin: 0 0 10px; padding: 8px 10px; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; color: #991b1b; font-size: 0.86rem; }
+.backup-pw-error[hidden] { display: none; }
+.backup-pw-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+/* Restore on the left, Reminder and Unlock stacked on the right, so both columns end together */
+.backup-card[hidden] { display: none; }
+.backup-unlock { display: flex; flex-direction: column; }
+.backup-unlock-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.backup-unlock-head h2 { margin: 0; }
+.backup-unlock .backup-note { margin-bottom: 14px; }
+.backup-unlock-btn { align-self: flex-start; margin: auto 0 0; }
+@media (max-width: 767.98px) {
+  .backup-unlock-btn { align-self: stretch; justify-content: center; }
+}
+/* the Restore card is taller than the Reminder card: it takes two rows; the unlock card goes under the reminder */
+.backup-restore { grid-row: span 2; }
+.backup-card[hidden] { display: none; }
+@media (max-width: 767.98px) {
+  .backup-restore { grid-row: auto; }
+}
+
+/* Automatic copy to another folder: a top row (icon, title, switch) and two panels side by side */
+.backup-auto { display: block; padding: 18px 20px; border-color: #bbf7d0; background: #f7fef9; }
+.backup-auto-top { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.backup-auto-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #dcfce7; color: #15803d; }
+.backup-auto-title { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.backup-auto-title h2 { margin: 0; font-size: 1.1rem; font-weight: 700; }
+.backup-pill.is-off { background: #e2e8f0; color: #475569; }
+.backup-auto-switch { flex: none; display: flex; align-items: center; gap: 10px; margin: 0; font-size: 0.9rem; font-weight: 600; color: #0f172a; cursor: pointer; }
+.backup-auto-switch .form-check-input { appearance: none; -webkit-appearance: none; position: relative; flex: none; float: none; margin: 0; width: 2.8em; height: 1.5em; border: 0; border-radius: 2em; background-color: #cbd5e1; background-image: none; transition: background-color .15s; cursor: pointer; }
+.backup-auto-switch .form-check-input::after { content: ''; position: absolute; top: .17em; left: .17em; width: 1.16em; height: 1.16em; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(15, 23, 42, .3); transition: transform .15s; }
+.backup-auto-switch .form-check-input:checked { background-color: #16a34a; background-image: none; }
+.backup-auto-switch .form-check-input:checked::after { transform: translateX(1.3em); }
+.backup-auto-switch .form-check-input:focus-visible { outline: 3px solid rgba(22, 163, 74, .35); outline-offset: 2px; }
+.backup-auto-intro { margin: 0 0 8px; color: #475569; font-size: 0.92rem; line-height: 1.5; }
+.backup-auto-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; align-items: stretch; }
+.backup-auto-panel { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
+.backup-auto-panel h3 { margin: 0; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #64748b; }
+.backup-auto-panel .backup-auto-intro { margin: 0; }
+.backup-auto-folder-row { display: flex; align-items: center; gap: 8px; min-width: 0; color: #0f172a; word-break: break-word; }
+.backup-auto-folder-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: #f1f5f9; color: #475569; }
+.backup-auto-last { margin: 0; color: #475569; font-size: 0.9rem; }
+.backup-auto-problem { margin: 0; padding: 8px 10px; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; color: #991b1b; font-size: 0.88rem; line-height: 1.45; }
+.backup-auto-problem.is-soft { border-color: #fcd34d; background: #fffbeb; color: #78350f; }
+.backup-auto-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
+.backup-auto-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.backup-auto-choice { position: relative; display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 11px 12px 11px 40px; border: 1.5px solid #e2e8f0; border-radius: 10px; background: #fff; cursor: pointer; }
+.backup-auto-choice:hover { border-color: #94a3b8; }
+.backup-auto-choice:has(input:checked) { border-color: #16a34a; background: #f0fdf4; }
+.backup-auto-choice .form-check-input { position: absolute; top: 13px; left: 13px; margin: 0; width: 17px; height: 17px; }
+.backup-auto-choice strong { font-size: 0.92rem; color: #0f172a; }
+.backup-auto-choice small { color: #64748b; font-size: 0.8rem; line-height: 1.4; }
+.backup-auto-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: auto; }
+.backup-auto-settings label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 0.82rem; font-weight: 600; color: #475569; }
+.backup-auto-settings select { width: 100%; }
+.backup-auto > .backup-note { margin: 12px 0 0; }
+@media (max-width: 991.98px) {
+  .backup-auto-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 575.98px) {
+  .backup-auto { padding: 14px; }
+  .backup-auto-top { flex-wrap: wrap; gap: 10px 12px; }
+  .backup-auto-title { flex-basis: calc(100% - 60px); }
+  .backup-auto-switch { flex-basis: 100%; justify-content: space-between; }
+  .backup-auto-tiles, .backup-auto-settings { grid-template-columns: minmax(0, 1fr); }
+  .backup-auto-actions .btn { flex: 1 1 100%; }
+}
+/* the Download button sits under the password box and the content uses the full width of the card */
+.backup-hero-main { width: 100%; }
+.backup-hero-main .backup-protect { max-width: none; }
+.backup-hero-main .backup-hero-btn { display: block; margin-top: 12px; }
+.backup-hero-text { max-width: none; }
+@media (max-width: 767.98px) {
+  .backup-hero-main { flex-basis: calc(100% - 70px); }
+  .backup-hero-main .backup-hero-btn { width: 100%; }
+}

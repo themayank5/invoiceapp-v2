@@ -74,7 +74,7 @@ Status key: **Confirmed** = reproduced by a test. **Code** = found by reading th
 
 ---
 
-## Update: 4 to 5 December 2026
+## Update: 4 to 6 December 2026
 
 Everything below was tested in headless Chrome with the app's own sample data (loaded from the sample ZIP into a temporary folder), clicking through the real pages. Nothing here was tested on a real phone, a real printer or in the GST Offline Tool.
 
@@ -89,6 +89,14 @@ Checked and working:
 - **72-month backup note and reminder**: banner text for "never backed up" and "12 days ago", the new card, the Hindi text and phone width.
 - **Composition scheme**: tax type list, hints, GSTIN required, saved to `seller.csv`, BILL OF SUPPLY with the required line, no GST, GSTR-1 left out, GST Return note, same-state save, other-state sale blocked with a warning and a message (also in Hindi); the sample seller and bill load correctly.
 - No JavaScript errors in any of these runs.
+
+- **Backup & Restore page and password lock** (6 December): the new layout with its three status colours; a locked backup is made, opened again, restored with a wrong and then the right password, refused when one byte is changed, and cancelled with Esc; a plain ZIP still restores with no password window; the safety copy asks for a password when locking is on and the backup was plain; the banner button asks for the password; Hindi; a 390 px screen. **Backup & Restore page (6 December):** the page was regrouped and then put back to the earlier layout (72-month note at the very top, then the status card with the Download button, wide automatic card, Restore beside Reminder and Unlock, sample data) because that look was preferred; after putting it back the switch, reminder card and locked / normal copy tests were all re-run and pass (switch Off by default, nothing runs while Off, On with no folder, folder kept when Off, the reminder card hides and returns, safety-net banner, quiet password notice, Skip this time, 15 and 30 days, app-settings.json, Hindi, a 390 px screen).
+
+**Reminder card and automatic backup:** the card is shown when automatic backup is off and hidden when it is on (Restore then sits beside Unlock with the same top and bottom); the 7-day safety net shows even when the user's own choice was Off or 30 days; the banner text, Remind me tomorrow, the hero status card, switching back Off (the card returns with the user's choice, which is respected again), Hindi and a 390 px screen.
+
+**Automatic copy to another folder:** the On / Off switch (Off by default; nothing runs while Off; On with no folder shows the set-up and does not nag; Off keeps the folder and catches up when switched on again; Off clears a waiting notice; Remove folder forgets it); the card with no folder; the data folder and a folder inside it are refused; a good folder gets its first copy at once (a real ZIP, read back); the clock saves a copy when due and keeps only the newest 5 of 12 old ones while leaving other files alone; nothing is saved when not due; a missing permission shows the banner and Allow access saves the copy; an unreachable folder gives a clear problem and no crash; normal or locked copies chosen on the card before the folder (a locked first copy asks the password and starts with IGBK; later copies reuse it without a window; in a new session a quiet notice appears with no window, Enter password then Cancel keeps waiting, Skip this time silences it for the session, Enter password from the card saves the copy; switching to Normal makes the next due copy a plain ZIP; the manual protect tick does not change automatic copies); 15 and 30 days offered and remembered, saved in app-settings.json; Stop forgets the folder; nothing runs during a restore or with the sample data; Hindi; a 390 px screen. Tested with browser-private folders standing in for a pen drive: a real USB drive, a real unplug and the real permission prompt after restarting Chrome were not tested.
+
+**Unlock a backup:** wrong then right password, the ZIP is a normal ZIP with the real invoices, the app's data is unchanged, the unlocked ZIP restores like any ZIP, a plain file is refused, Cancel saves nothing, Hindi and a 390 px screen are fine (found and fixed: the first version counted only invoices, not customers and items). The lock itself was checked in 18 separate tests (round trip, wrong password, changed header / data / check value, a huge iteration count, a newer version, Unicode passwords, a 30 MB file in about half a second).
 
 Found and fixed while testing: a name clash that stopped a whole script from loading (`DN_REASONS`), a restore button that wrapped on phones, a GSTR-1 error caused by a credit note dated in another month than its invoice, and a debit note on a 0% line that carried no GST.
 

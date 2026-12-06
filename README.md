@@ -54,7 +54,17 @@ The layout also fits phones: see "Using it on a phone" below.
   downloads as CSV, Excel or PDF.
 - **Trash**: deleted invoices, customers and items stay for 30 days. Undo right after deleting, or **Restore all**
   later. Items return to their original position.
-- **Backup & Restore** as one ZIP of all your data.
+- **Backup & Restore**, one page in the order a user thinks:
+  - a note at the top that GST law needs records kept for **72 months** (6 years);
+  - **Back up your data**: one ZIP of all your data, with a status (*Up to date*, *Backup due*, *No backup yet*) and an optional
+    **password lock** (a `.igbackup` file that only this app opens; a forgotten password cannot be recovered);
+  - **Automatic copy to another folder** (a pen drive, an external disk, or a OneDrive / Google Drive folder you choose once):
+    an On / Off switch (off by default), **Normal copies** (no password) or **Locked copies** (the password is typed once each
+    time the app is opened, through a quiet notice, never a pop-up), every day, 3, 7, 15 or 30 days, the newest 5, 10 or 20 kept;
+    copies are saved only while the app is open;
+  - a **Backup reminder** (hidden while automatic backup is on, when it works as a quiet 7-day safety net);
+  - **Restore** (safety copy first, put back if anything fails) and **Look inside a locked backup** (turns a `.igbackup` file
+    into a plain ZIP to see its CSV files, without restoring).
 - **English and Hindi**.
 
 ## Install and start
@@ -240,7 +250,7 @@ look for them by name.
 **Live: published with the app**
 
 - `index.html`, `landing.css`, `landing.js` – the guide page (English and Hindi) that opens first
-- `app.html`, `app.js`, `style.css`, `i18n.js`, `folder-data.js` – the app itself
+- `app.html`, `app.js`, `style.css`, `i18n.js`, `folder-data.js`, `backup-crypto.js` (password lock for backups), `auto-backup.js` (automatic copy to a second folder) – the app itself
 - `payments.js` (payments received), `statement.js` (customer statement and the PDF view), `creditnotes.js` (credit
   notes and cancelled invoices), `purchases.js` (suppliers, purchase bills, challans, debit notes),
   `expenses.js` (expenses) – parts of the app, loaded by `app.html`
