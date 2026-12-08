@@ -4633,6 +4633,7 @@ function save() {
             <svg class="directory-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg>
           </div>
           ${archiveTab === 'creditnote' ? '<button type="button" class="btn btn-primary directory-add-btn" data-credit-note-new="">+ Credit note</button>' : archiveTab === 'debitnote' ? '<button type="button" class="btn btn-primary directory-add-btn" data-debit-note-new="">+ Debit note</button>' : ''}
+          ${archiveTab === 'saved' ? '<button type="button" class="btn btn-outline-secondary btn-sm eway-bulk-btn" data-eway-bulk title="A file for the e-way bill portal">E-way bill file</button>' : ''}
           ${archiveTab === 'saved' ? `<select class="form-select form-select-sm customer-filter-select invoice-pay-filter" data-invoice-pay-filter aria-label="Payment status">${ARCHIVE_PAY_FILTERS.map(([value, label]) => `<option value="${value}" ${archivePayFilter === value ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}
         </div>
       </div>
@@ -6493,9 +6494,10 @@ function sheetHTML(label) {
   const signInner = `<b>${L('Authorized Signatory')}</b>${imageSrc(S.sign.sig) ? `<img src="${esc(imageSrc(S.sign.sig))}" alt="Signature">` : '<span style="height:60px"></span>'}${signName ? `<span>${L('For')} ${esc(signName)}</span>` : ''}`;
   const termsInner = `<b>${L('Terms and Conditions:')}</b><br> <span class="fw-light">${terms}</span>`;
 
+  const ewayTopLine = typeof ewayPrintHTML === 'function' ? ewayPrintHTML(L) : '';
   /* ---- Top section layouts (title, seller, invoice details, customer) ---- */
   const topLayouts = {
-    classic: () => `<div class="top"><h1>${docTitle}</h1><span>${label}</span></div>
+    classic: () => `<div class="top"><h1>${docTitle}</h1>${ewayTopLine}<span>${label}</span></div>
 
   <div class="blk two sellerrow border-bottom-0">
     <div class="cell border-end-0 align-items-center">${eb('seller')}
@@ -6615,7 +6617,7 @@ function sheetHTML(label) {
       return cardRow + termsStrip;
     }
   };
-  const topHTML = (topLayouts[st.template] || topLayouts.classic)();
+  const topHTML = (st.template && st.template !== 'classic' && topLayouts[st.template] ? ewayTopLine : '') + (topLayouts[st.template] || topLayouts.classic)();
   const bottomHTML = (bottomLayouts[st.template] || bottomLayouts.classic)();
 
   const watermark = S.cancelled ? CANCELLED_STAMP : invoiceStampFor(S.watermark);   // once payments are recorded: Paid / Part paid / Not paid
@@ -6640,6 +6642,7 @@ function sheetHTML(label) {
       <div class="rc-center rc-title">${S.docType === 'creditnote' ? L('CREDIT NOTE') : S.docType === 'debitnote' ? L('DEBIT NOTE') : quote ? L('QUOTATION') : nonGst ? esc(L(billTitleOf(s))) : L('TAX INVOICE')}</div>
       <div class="rc-block">${S.docType === 'creditnote' || S.docType === 'debitnote' ? rcLine(L('Against Invoice'), esc((S.creditNote || S.debitNote)?.against || '')) : ''}${rcLine(S.docType === 'creditnote' ? L('Credit Note No') : S.docType === 'debitnote' ? L('Debit Note No') : quote ? L('Quotation No') : L(nonGst ? 'Bill No' : 'Invoice No'), archivePreviewInvoice && archivePreviewInvoice.status === 'draft' ? esc(L('Draft')) : esc(m.no))}${rcLine(L('Date'), esc(dt(m.date)))}${m.pos && !nonGst ? rcLine(L('Place of Supply'), esc(stName(m.pos))) : ''}</div>
       ${rcCustomer}
+      ${typeof ewayPrintHTML === 'function' ? ewayPrintHTML(L) : ''}
       <div class="rc-rule"></div>
       ${rcItems}
       <div class="rc-rule"></div>
@@ -6739,6 +6742,7 @@ ${S.items[i].custom ? `      <div class="item-picker-wrap no-print is-custom">
   </tr>`;
   }).join('')}</tbody>
   </table>
+  ${typeof ewayNoticeHTML === 'function' ? ewayNoticeHTML() : ''}
   ${C.rows.some(r => r.capped) ? `<div class="no-print discount-warning" role="alert">${C.rows.map((r, i) => r.capped ? i + 1 : 0).filter(Boolean).map(n => `Discount on item ${n} is more than its amount, so it was limited to the amount.`).join(' ')}</div>` : ''}
   ${C.discountCapped ? '<div class="no-print discount-warning" role="alert">The invoice discount is more than the amount, so it was limited to the amount.</div>' : ''}
   ${compositionInterstate(S) ? `<div class="no-print discount-warning" role="alert">You are a composition scheme seller, so you cannot sell to another state. The place of supply is ${esc(stName(S.meta.pos))}, but your state is ${esc(stName(S.seller.state))}. The invoice cannot be saved like this.</div>` : ''}
@@ -7448,6 +7452,9 @@ function updateArchivePreviewHeader(record) {
       </select></label><div class="preview-version-note" data-preview-version-note hidden>You are looking at an earlier version. It is kept for your records only.</div>` : '';
   $('#btnCreditNoteFromInvoice').hidden = record.status !== 'saved';
   $('#btnDebitNoteFromInvoice').hidden = record.status !== 'saved';
+  const showEway = record.status === 'saved' && typeof ewayHasGoods === 'function' && ewayHasGoods(record.snapshot) && Boolean(String(record.snapshot?.seller?.gstin || '').trim());
+  $('#btnEwayBill').hidden = !showEway;
+  $('#btnEwayBill').textContent = record.snapshot?.eway?.no ? 'E-way bill ✓' : 'E-way bill';
   $('#btnCancelInvoice').hidden = record.status !== 'saved';
   $('#btnRestoreInvoice').hidden = record.status !== 'cancelled';
   $('#btnCancelInvoice').textContent = 'Cancel invoice'; $('#btnRestoreInvoice').textContent = 'Restore invoice';
@@ -10040,6 +10047,7 @@ document.addEventListener('click', e => {
 
 function startNewInvoice() {
   delete S.quoteRef;
+  delete S.eway;
   delete S.draftId;
   S.watermark = 'paid';
   delete S.paidAmount;   // "Part paid": a new invoice starts with no amount received

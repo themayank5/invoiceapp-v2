@@ -238,6 +238,7 @@ function settingsPayload() {
     language: uiLang,
     roundOffDefault,
     gstr1: gstr1Settings,
+    eway: ewaySettings,
     backup: { lastBackup: backupMeta.lastBackup, reminderDays: backupMeta.reminderDays, protect: backupMeta.protect, autoOn: backupMeta.autoOn, autoLock: backupMeta.autoLock, autoDays: backupMeta.autoDays, autoKeep: backupMeta.autoKeep, lastAuto: backupMeta.lastAuto, autoFolderName: backupMeta.autoFolderName }
   };
 }
@@ -319,6 +320,7 @@ async function syncSettingsWithFolder() {
   numbering.counters = own.counters && typeof own.counters === 'object' ? { ...own.counters } : {};
   numbering.ignored = Array.isArray(own.ignored) ? [...own.ignored] : [];
   settingsApplying = true; try { saveNumbering(); } finally { settingsApplying = false; }
+  if (typeof useEwaySettings === 'function') useEwaySettings(remote?.eway);
   useGstr1Settings(remote?.gstr1);   // the GSTR-1 choices (filing, 0% items) belong to the folder too
   if (!remote) { await writeSettingsFile(); return 'written'; }
   const localSaved = localStorage.getItem(SETTINGS_SAVED_KEY);

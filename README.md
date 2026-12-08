@@ -65,6 +65,10 @@ The layout also fits phones: see "Using it on a phone" below.
   - a **Backup reminder** (hidden while automatic backup is on, when it works as a quiet 7-day safety net);
   - **Restore** (safety copy first, put back if anything fails) and **Look inside a locked backup** (turns a `.igbackup` file
     into a plain ZIP to see its CSV files, without restoring).
+- **E-way bill help**: a notice on a goods invoice above the limit, a window with the details the portal asks for (copy them,
+  or download the portal's bulk-upload JSON file), and a place to keep the e-way bill number, which prints on the invoice.
+  The bill itself is still made on the government portal.
+- **HSN code list with GST rates**: type in the HSN/SAC field of the item form and a list of the GST portal's official codes (21,933 goods and 681 service codes) drops down with each code's rate from the official rate chart (as amended up to 31 March 2026); pick one to fill the HSN and GST %. When a code has more than one rate (loose and packed rice), the list shows the chart's rows to choose from. Suggestions only, with the date shown.
 - **English and Hindi**.
 
 ## Install and start
@@ -250,7 +254,7 @@ look for them by name.
 **Live: published with the app**
 
 - `index.html`, `landing.css`, `landing.js` – the guide page (English and Hindi) that opens first
-- `app.html`, `app.js`, `style.css`, `i18n.js`, `folder-data.js`, `backup-crypto.js` (password lock for backups), `auto-backup.js` (automatic copy to a second folder) – the app itself
+- `app.html`, `app.js`, `style.css`, `i18n.js`, `folder-data.js`, `backup-crypto.js` (password lock for backups), `auto-backup.js` (automatic copy to a second folder), `eway.js` (e-way bill help) – the app itself
 - `payments.js` (payments received), `statement.js` (customer statement and the PDF view), `creditnotes.js` (credit
   notes and cancelled invoices), `purchases.js` (suppliers, purchase bills, challans, debit notes),
   `expenses.js` (expenses) – parts of the app, loaded by `app.html`

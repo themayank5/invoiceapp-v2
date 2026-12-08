@@ -159,5 +159,7 @@ All data stays on your own computer, in CSV files in a folder you choose.
 - 6-digit HSN when last year's turnover was above Rs 5 crore
 - Composition scheme sellers: bill of supply with the required line, no GST, no sale to another state
 - Plain notice when turnover is above Rs 5 crore: e-invoicing is needed and the app cannot do it
-- Not covered: e-invoice IRN, e-way bill, reverse charge field, receipt vouchers, GSTR-3B / 2B, CMP-08 / GSTR-4
+- E-way bill help: a notice above the limit, the details to copy, the portal's bulk-upload file, the number kept and printed on the invoice
+- HSN code list with GST rates: typing in the HSN/SAC box drops down the GST portal's official codes (goods and services) with the rate from the rate chart as amended up to 31 March 2026; pick one to fill the HSN and GST %; a code with more than one rate shows the chart's rows to choose from
+- Not covered: e-invoice IRN, making an e-way bill inside the app, reverse charge field, receipt vouchers, GSTR-3B / 2B, CMP-08 / GSTR-4
 - A chartered accountant should confirm these rules before real users rely on them
