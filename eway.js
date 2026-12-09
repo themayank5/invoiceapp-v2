@@ -183,7 +183,7 @@ function ewayFileName() {
 function ewayMayBeNeeded(snap, total) {
   if (!snap || (snap.docType && snap.docType !== 'invoice')) return false;
   if (!String(snap.seller?.gstin || '').trim()) return false;
-  return ewayHasGoods(snap) && Number(total) >= ewaySettings.limit;
+  return ewayHasGoods(snap) && Number(total) > ewaySettings.limit;
 }
 // The yellow notice (or the green line once a number is saved), inside the invoice sheet on screen only.
 function ewayNoticeHTML() {
@@ -194,7 +194,7 @@ function ewayNoticeHTML() {
     if (number && ewayHasGoods(S)) return `<div class="no-print eway-notice is-done" role="note">E-way bill no. <strong>${esc(number)}</strong>${S.eway.date ? ` dated ${esc(dt(S.eway.date))}` : ''}. <button type="button" class="btn btn-sm btn-link" data-eway-open>Details</button></div>`;
     const total = calc().total;
     if (!ewayMayBeNeeded(S, total)) return '';
-    return `<div class="no-print eway-notice" role="note"><span>This invoice may need an e-way bill: it is ${esc(rs(ewaySettings.limit))} or more and carries goods. Make it on the government e-way bill portal before the goods leave. Check your state's limit.</span> <button type="button" class="btn btn-sm btn-warning" data-eway-open>E-way bill details</button></div>`;
+    return `<div class="no-print eway-notice" role="note"><span>This invoice may need an e-way bill: it is more than ${esc(rs(ewaySettings.limit))} and carries goods. Make it on the government e-way bill portal before the goods leave. Check your state's limit.</span> <button type="button" class="btn btn-sm btn-warning" data-eway-open>E-way bill details</button></div>`;
   } catch (error) { return ''; }
 }
 // The line printed on the invoice once the number is known.
@@ -209,7 +209,7 @@ function ewayPrintHTML(L = text => text) {
 }
 
 /* ---------- the details window ---------- */
-let ewayContext = null;   // { index } for a saved invoice, or { current: true } for the invoice being made
+let ewayContext = null;   // { index } for a saved invoice (fromTab: opened from the E-way Bills tab), or { current: true } for the invoice being made
 
 function ewayRecordFor(ctx) {
   if (ctx.current) return { snapshot: structuredClone(S), invoiceNo: S.meta?.no || '', invoiceDate: S.meta?.date || '', status: 'current' };
@@ -291,7 +291,7 @@ function openEwayDialog(ctx) {
       ${field('E-way bill number (12 digits)', 'no', d.no, 'inputmode="numeric" maxlength="12"')}<label class="eway-field">Made on<input class="form-control form-control-sm" type="date" name="date" value="${esc(d.date || '')}"></label>
     </div>
     <p class="eway-note eway-keep">Type the number the portal gave you: the app cannot check that it is real. Keep the portal's printout (or its PDF) with the invoice. The driver needs both.</p>
-    <label class="eway-field eway-limit">Show the notice from this invoice value (₹) <input class="form-control form-control-sm" name="limit" value="${ewaySettings.limit}" inputmode="numeric"><small>The limit is different in some states: check yours.</small></label>
+    <label class="eway-field eway-limit">Show the notice above this invoice value (₹) <input class="form-control form-control-sm" name="limit" value="${ewaySettings.limit}" inputmode="numeric"><small>The limit is different in some states: check yours.</small></label>
     <div class="eway-error" role="alert" hidden></div>
     <div class="eway-footer"><button type="button" class="btn btn-outline-secondary" data-eway-close>Close</button><button type="submit" class="btn btn-primary">Save details</button></div>
   </form>`;
@@ -337,7 +337,7 @@ function openEwayDialog(ctx) {
     if (Number.isFinite(limit) && limit > 0 && Math.round(limit) !== ewaySettings.limit) { ewaySettings.limit = Math.round(limit); saveEwaySettings(); }
     try {
       if (ctx.current) { S.eway = details; save(); render(); }
-      else { await ewaySaveDetails(ctx.index, details); viewArchivedInvoice(ctx.index); }
+      else { await ewaySaveDetails(ctx.index, details); if (ctx.fromTab) openEditor('invoiceArchive'); else viewArchivedInvoice(ctx.index); }
     } catch (failure) { showError(failure.message || 'Could not save the details.'); return; }
     close();
     showToast(details.no ? 'E-way bill number saved on the invoice.' : 'E-way bill details saved.', { type: 'success' });
@@ -346,48 +346,44 @@ function openEwayDialog(ctx) {
   refresh();
 }
 
-/* ---------- several invoices at once ---------- */
-function ewayCandidates(includeBelow) {
-  return archivedInvoices.map((record, index) => ({ record, index })).filter(({ record }) => record.status === 'saved' && ewayHasGoods(record.snapshot)
-    && String(record.snapshot?.seller?.gstin || '').trim() && !record.snapshot?.eway?.no
-    && (includeBelow || Number(record.total) >= ewaySettings.limit)).sort((a, b) => String(b.record.invoiceDate).localeCompare(String(a.record.invoiceDate)) || String(b.record.invoiceNo).localeCompare(String(a.record.invoiceNo))).slice(0, 80);
+/* ---------- the E-way Bills tab (View All Invoices, beside Saved Invoices) ---------- */
+const EWAY_FILTERS = [['needed', 'Needs an e-way bill'], ['done', 'Done'], ['below', 'Below the limit (may still need one)']];
+let ewayTabFilter = 'needed';
+const ewayPicked = new Set();   // invoice numbers ticked for the portal file
+
+// 'done' (number saved) | 'needed' (more than the limit) | 'below' | '' (not a saved invoice with goods from a seller with a GSTIN)
+function ewayStateOf(record) {
+  const snap = record?.snapshot;
+  if (!record || record.status !== 'saved' || !snap || !ewayHasGoods(snap) || !String(snap.seller?.gstin || '').trim()) return '';
+  if (snap.eway?.no) return 'done';
+  return Number(record.total) > ewaySettings.limit ? 'needed' : 'below';
 }
-function openEwayBulk() {
-  document.querySelectorAll('dialog.eway-dialog').forEach(d => d.remove());
-  const dialog = document.createElement('dialog');
-  dialog.className = 'eway-dialog';
-  dialog.innerHTML = `<div class="eway-form">
-    <div class="eway-head"><div><h3>E-way bill file for the portal</h3><p class="eway-sub">Saved invoices with goods that have no e-way bill number yet.</p></div><button type="button" class="btn-close" data-eway-close aria-label="Close"></button></div>
-    <p class="eway-help">Tick the invoices, then download one file and upload it on the portal (E-way Bill > Generate Bulk). An invoice needs its places, distance and vehicle first: press Details to fill them in.</p>
-    <label class="eway-check"><input type="checkbox" class="form-check-input" data-eway-below> <span>Also show invoices below the limit</span></label>
-    <div class="eway-table-wrap"><table class="eway-table"><thead><tr><th></th><th>Invoice</th><th>Date</th><th>Customer</th><th>Value</th><th>Status</th><th></th></tr></thead><tbody class="eway-bulk-rows"></tbody></table></div>
-    <div class="eway-footer"><button type="button" class="btn btn-outline-secondary" data-eway-close>Close</button><button type="button" class="btn btn-primary" data-eway-bulk-download>Download file for the portal</button></div></div>`;
-  document.body.appendChild(dialog);
-  const draw = () => {
-    const rows = ewayCandidates(dialog.querySelector('[data-eway-below]').checked).map(({ record, index }) => {
-      const built = ewayBuild(record);
-      return { record, index, built, ready: built.problems.length === 0 };
-    });
-    dialog._rows = rows;
-    dialog.querySelector('.eway-bulk-rows').innerHTML = rows.length ? rows.map((r, i) => `<tr><td><input type="checkbox" class="form-check-input" data-eway-pick="${i}" ${r.ready ? '' : 'disabled'}></td><td>${esc(r.record.invoiceNo)}</td><td>${esc(dt(r.record.invoiceDate))}</td><td>${esc(r.record.customerName)}</td><td>${esc(rs(r.record.total))}</td><td>${r.ready ? '<span class="eway-ok">Ready</span>' : `<span class="eway-bad" title="${esc(r.built.problems[0])}">${esc(r.built.problems[0])}</span>`}</td><td><button type="button" class="btn btn-sm btn-outline-secondary" data-eway-details="${r.index}">Details</button></td></tr>`).join('')
-      : '<tr><td colspan="7">No saved invoice needs an e-way bill number right now.</td></tr>';
-  };
-  dialog.querySelector('[data-eway-below]').addEventListener('change', draw);
-  const close = () => { dialog.close(); dialog.remove(); };
-  dialog.querySelectorAll('[data-eway-close]').forEach(b => b.addEventListener('click', close));
-  dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
-  dialog.addEventListener('click', event => {
-    const more = event.target.closest('[data-eway-details]');
-    if (more) { close(); openEwayDialog({ index: Number(more.dataset.ewayDetails) }); return; }
-    if (event.target.closest('[data-eway-bulk-download]')) {
-      const picked = [...dialog.querySelectorAll('[data-eway-pick]:checked')].map(c => dialog._rows[Number(c.dataset.ewayPick)]).filter(r => r?.ready);
-      if (!picked.length) { showToast('Tick at least one invoice that is ready.', { type: 'error' }); return; }
-      downloadBlob(new Blob([ewayJsonText(picked.map(r => r.built.bill))], { type: 'application/json' }), ewayFileName());
-      showToast(`${picked.length} bill${picked.length === 1 ? '' : 's'} in the file. On the portal: E-way Bill > Generate Bulk, then upload it.`, { type: 'success', duration: 9000 });
-    }
+function ewayTabEntries(filter, keep = () => true) {
+  const out = [];
+  archivedInvoices.forEach((record, index) => {
+    const state = ewayStateOf(record);
+    if (state && (filter === 'all' || state === filter) && keep(record)) out.push({ record, index, state });
   });
-  dialog.showModal();
-  draw();
+  return out;
+}
+const ewayNeededCount = keep => ewayTabEntries('needed', keep).length;
+function ewayBuildSafe(record) {
+  try { return ewayBuild(record); } catch (error) { return { bill: null, problems: ['This invoice could not be read.'], warnings: [], lines: [] }; }
+}
+function ewayUpdatePicked() {
+  const n = ewayPicked.size;
+  document.querySelectorAll('[data-eway-picked-count]').forEach(el => { el.textContent = n ? `${n} ticked` : ''; });
+  document.querySelectorAll('[data-eway-download-picked]').forEach(btn => { btn.disabled = n === 0; });
+}
+function ewayDownloadPicked() {
+  const ready = archivedInvoices.filter(record => ewayPicked.has(record.invoiceNo) && ewayStateOf(record))
+    .map(record => ({ record, built: ewayBuildSafe(record) })).filter(x => x.built.bill && x.built.problems.length === 0);
+  if (!ready.length) { showToast('Tick at least one invoice that is ready.', { type: 'error' }); return; }
+  downloadBlob(new Blob([ewayJsonText(ready.map(x => x.built.bill))], { type: 'application/json' }), ewayFileName());
+  showToast(`${ready.length} bill${ready.length === 1 ? '' : 's'} in the file. On the portal: E-way Bill > Generate Bulk, then upload it.`, { type: 'success', duration: 9000 });
+  ewayPicked.clear();
+  document.querySelectorAll('[data-eway-pick]').forEach(box => { box.checked = false; });
+  ewayUpdatePicked();
 }
 
 /* ---------- buttons ---------- */
@@ -402,5 +398,13 @@ document.addEventListener('click', event => {
     openEwayDialog(index >= 0 ? { index } : { current: true });
     return;
   }
-  if (event.target.closest('[data-eway-bulk]')) openEwayBulk();
+  const more = event.target.closest('[data-eway-details]');
+  if (more) { openEwayDialog({ index: Number(more.dataset.ewayDetails), fromTab: true }); return; }
+  if (event.target.closest('[data-eway-download-picked]')) ewayDownloadPicked();
+});
+document.addEventListener('change', event => {
+  const box = event.target.closest?.('[data-eway-pick]');
+  if (!box) return;
+  if (box.checked) ewayPicked.add(box.dataset.ewayPick); else ewayPicked.delete(box.dataset.ewayPick);
+  ewayUpdatePicked();
 });

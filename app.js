@@ -4564,12 +4564,16 @@ function save() {
     set('#invoiceArchiveResults', invoiceArchiveResultsHTML());
   }
 
+  // The E-way Bills tab is for a business that charges GST (the e-way bill code is in eway.js).
+  const ewayTabOn = () => typeof ewayTabEntries === 'function' && businessTaxMode() === 'gst';
+
   function invoiceArchiveTabsHTML() {
     const bounds = archiveRangeBounds();
     const inTab = (invoice, tabKey) => invoiceKind(invoice) === tabKey || (tabKey === 'saved' && invoiceKind(invoice) === 'cancelled');
     const count = status => archivedInvoices.filter(invoice => inTab(invoice, status) && inDateRange(invoice, bounds)).length;
-    const tab = (key, label) => `<button type="button" class="archive-tab ${archiveTab === key ? 'is-active' : ''}" role="tab" aria-selected="${archiveTab === key}" data-archive-tab="${key}">${label}<span class="archive-tab-count">${count(key)}</span></button>`;
-    return `<div class="archive-tabs" role="tablist" aria-label="Invoice type">${tab('saved', 'Saved Invoices')}${tab('draft', 'Draft Invoices')}${tab('quotation', 'Quotations')}${tab('creditnote', 'Credit Notes')}${tab('debitnote', 'Debit Notes')}</div>`;
+    const tab = (key, label, number = count(key)) => `<button type="button" class="archive-tab ${archiveTab === key ? 'is-active' : ''}" role="tab" aria-selected="${archiveTab === key}" data-archive-tab="${key}">${label}<span class="archive-tab-count">${number}</span></button>`;
+    if (archiveTab === 'eway' && !ewayTabOn()) archiveTab = 'saved';
+    return `<div class="archive-tabs" role="tablist" aria-label="Invoice type">${tab('saved', 'Saved Invoices')}${ewayTabOn() ? tab('eway', 'E-way Bills', ewayNeededCount(invoice => inDateRange(invoice, bounds))) : ''}${tab('draft', 'Draft Invoices')}${tab('quotation', 'Quotations')}${tab('creditnote', 'Credit Notes')}${tab('debitnote', 'Debit Notes')}</div>`;
   }
 
   /* ---------- saved-invoice check: invoices saved before the fixes for the test report ----------
@@ -4616,6 +4620,7 @@ function save() {
   }
 
   function invoiceArchiveHTML() {
+    if (archiveTab === 'eway' && !ewayTabOn()) archiveTab = 'saved';
     return `${invoiceCsvHandle ? '' : '<div class="alert alert-warning" role="status">Connect Database to load and manage saved invoices.</div>'}
       ${invoiceArchiveFilterHTML()}
       <div class="kpi-grid" id="invoiceArchiveKpis">${invoiceArchiveKpisHTML()}</div>
@@ -4623,17 +4628,17 @@ function save() {
       <div id="invoiceArchiveCheck">${savedInvoiceCheckHTML()}</div>
       <div class="invoice-archive-heading">
         <div>
-          <strong>${archiveTab === 'draft' ? 'Draft invoices' : archiveTab === 'quotation' ? 'Quotations' : archiveTab === 'creditnote' ? 'Credit notes' : archiveTab === 'debitnote' ? 'Debit notes' : 'Saved invoices'}</strong>
-          <div class="form-text">${archiveTab === 'creditnote' ? 'A credit note reduces a saved invoice: goods returned, a wrong rate, or a discount after the sale.' : archiveTab === 'debitnote' ? 'A debit note adds to a saved invoice: a rate that was too low, or an item or quantity that was not billed.' : archiveTab === 'quotation' ? 'Search by quotation number (for example QTN/25-26/001) or customer name.' : 'Search by invoice number (for example INV/25-26/0001) or customer name.'}</div>
+          <strong>${archiveTab === 'eway' ? 'E-way bills' : archiveTab === 'draft' ? 'Draft invoices' : archiveTab === 'quotation' ? 'Quotations' : archiveTab === 'creditnote' ? 'Credit notes' : archiveTab === 'debitnote' ? 'Debit notes' : 'Saved invoices'}</strong>
+          <div class="form-text">${archiveTab === 'eway' ? 'Saved invoices with goods. For the portal file, each invoice needs its places, distance and vehicle: press Details to fill them in. Some goods and short moves may not need an e-way bill, and some states have their own limit.' : archiveTab === 'creditnote' ? 'A credit note reduces a saved invoice: goods returned, a wrong rate, or a discount after the sale.' : archiveTab === 'debitnote' ? 'A debit note adds to a saved invoice: a rate that was too low, or an item or quantity that was not billed.' : archiveTab === 'quotation' ? 'Search by quotation number (for example QTN/25-26/001) or customer name.' : 'Search by invoice number (for example INV/25-26/0001) or customer name.'}</div>
         </div>
-        <div class="customer-directory-tools">
+        <div class="customer-directory-tools ${archiveTab === 'eway' ? 'eway-tools' : ''}">
           <label class="visually-hidden" for="invoiceArchiveSearch">Search invoices</label>
           <div class="directory-search-control invoice-archive-search-control">
             <input class="form-control form-control-sm invoice-archive-search" id="invoiceArchiveSearch" type="search" data-invoice-search value="${esc(archiveSearch)}" placeholder="Type invoice number or customer name">
             <svg class="directory-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg>
           </div>
           ${archiveTab === 'creditnote' ? '<button type="button" class="btn btn-primary directory-add-btn" data-credit-note-new="">+ Credit note</button>' : archiveTab === 'debitnote' ? '<button type="button" class="btn btn-primary directory-add-btn" data-debit-note-new="">+ Debit note</button>' : ''}
-          ${archiveTab === 'saved' ? '<button type="button" class="btn btn-outline-secondary btn-sm eway-bulk-btn" data-eway-bulk title="A file for the e-way bill portal">E-way bill file</button>' : ''}
+          ${archiveTab === 'eway' ? `<select class="form-select form-select-sm customer-filter-select invoice-pay-filter" data-eway-filter aria-label="E-way bill status">${EWAY_FILTERS.map(([value, label]) => `<option value="${value}" ${ewayTabFilter === value ? 'selected' : ''}>${label}</option>`).join('')}</select><button type="button" class="btn btn-primary btn-sm eway-bulk-btn" data-eway-download-picked ${ewayPicked.size ? '' : 'disabled'} title="A file for the e-way bill portal">Download file for the portal <span class="eway-picked-count" data-eway-picked-count>${ewayPicked.size ? `${ewayPicked.size} ticked` : ''}</span></button>` : ''}
           ${archiveTab === 'saved' ? `<select class="form-select form-select-sm customer-filter-select invoice-pay-filter" data-invoice-pay-filter aria-label="Payment status">${ARCHIVE_PAY_FILTERS.map(([value, label]) => `<option value="${value}" ${archivePayFilter === value ? 'selected' : ''}>${label}</option>`).join('')}</select>` : ''}
         </div>
       </div>
@@ -4650,7 +4655,44 @@ function save() {
     invoiceDate: r => String(r.invoice.invoiceDate || '')
   };
 
+  // E-way Bills tab: saved invoices with goods, newest first, with what the portal file still needs.
+  function ewayTabResultsHTML() {
+    const query = archiveSearch.trim().toLowerCase();
+    const bounds = archiveRangeBounds();
+    const entries = ewayTabEntries(ewayTabFilter, record => inDateRange(record, bounds)
+      && (!query || String(record.invoiceNo || '').toLowerCase().includes(query) || String(record.customerName || '').toLowerCase().includes(query)))
+      .sort((a, b) => b.index - a.index);
+    const pagination = directoryPagination.invoice;
+    pagination.page = Math.min(pagination.page, Math.max(1, Math.ceil(entries.length / pagination.pageSize)));
+    const startIndex = (pagination.page - 1) * pagination.pageSize;
+    const rows = entries.length ? entries.slice(startIndex, startIndex + pagination.pageSize).map(({ record, index, state }) => {
+      const built = ewayBuildSafe(record);
+      const ready = built.problems.length === 0;
+      const status = state === 'done' ? `<span class="eway-ok">Done · ${esc(record.snapshot.eway.no)}</span>`
+        : state === 'below' ? '<span class="eway-below">Below the limit</span>'
+        : ready ? '<span class="eway-ok">Ready for the file</span>'
+        : `<span class="eway-bad" title="${esc(built.problems.join(' '))}">Details missing</span><small class="eway-why">${esc(built.problems[0])}${built.problems.length > 1 ? ` <span class="eway-more">and ${built.problems.length - 1} more</span>` : ''}</small>`;
+      return `<tr>
+          <td class="eway-pick-cell"><input type="checkbox" class="form-check-input" data-eway-pick="${esc(record.invoiceNo)}" ${ready ? '' : 'disabled'} ${ewayPicked.has(record.invoiceNo) ? 'checked' : ''} aria-label="Tick for the portal file"></td>
+          <td class="invoice-number-cell">${displayInvoiceNo(record)}</td>
+          <td>${esc(record.customerName)}</td>
+          <td>${rs(record.total)}</td>
+          <td class="eway-status-cell">${status}</td>
+          <td class="invoice-date-cell">${esc(dt(record.invoiceDate))}</td>
+          <td class="directory-row-actions"><div class="invoice-archive-actions"><button type="button" class="btn btn-sm btn-outline-primary" data-eway-details="${index}">Details</button><button type="button" class="btn btn-sm btn-outline-secondary" data-invoice-view="${index}">View</button></div></td>
+        </tr>`;
+    }).join('') : `<tr><td colspan="7" class="customer-directory-empty">${query || archiveRange !== 'all' ? 'No invoices match your search or selected period.' : ewayTabFilter === 'needed' ? 'No saved invoice needs an e-way bill right now.' : ewayTabFilter === 'done' ? 'No invoice has an e-way bill number saved yet.' : 'No invoice with goods is below the limit.'}</td></tr>`;
+    return `${ewayTabFilter === 'below' ? '<div class="eway-below-note" role="note">Invoices going in one vehicle together may add up to more than the limit. Then one e-way bill is needed for them. Check the rules in your state.</div>' : ''}<div class="customer-directory-table-wrap">
+      <table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table eway-tab-table">
+        <thead class="table-light"><tr><th scope="col"><span class="visually-hidden">Tick</span></th><th scope="col">Invoice No.</th><th scope="col">Customer Name</th><th scope="col">Total Amount</th><th scope="col">E-way bill</th><th scope="col">Invoice Date</th><th scope="col">Actions</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    ${directoryPaginationHTML('invoice', entries.length)}`;
+  }
+
   function invoiceArchiveResultsHTML() {
+    if (archiveTab === 'eway' && ewayTabOn()) return ewayTabResultsHTML();
     const query = archiveSearch.trim().toLowerCase();
     const bounds = archiveRangeBounds();
     const filtered = archivedInvoices.map((invoice, index) => ({ invoice, index }))
@@ -8569,7 +8611,7 @@ document.addEventListener('click', async e => {
   }
   const archiveTabButton = t.closest('[data-archive-tab]');
   if (archiveTabButton) {
-    archiveTab = ['draft', 'quotation', 'creditnote', 'debitnote'].includes(archiveTabButton.dataset.archiveTab) ? archiveTabButton.dataset.archiveTab : 'saved';
+    archiveTab = ['eway', 'draft', 'quotation', 'creditnote', 'debitnote'].includes(archiveTabButton.dataset.archiveTab) ? archiveTabButton.dataset.archiveTab : 'saved';
     directoryPagination.invoice.page = 1;
     openEditor('invoiceArchive');
     return;
@@ -9528,6 +9570,12 @@ $('#edBody').addEventListener('click', e => {
 $('#edBody').addEventListener('change', e => {
   const select = e.target.closest('[data-invoice-pay-filter]');
   if (select) setArchivePayFilter(select.value);
+  const ewayFilter = e.target.closest('[data-eway-filter]');
+  if (ewayFilter) {
+    ewayTabFilter = EWAY_FILTERS.some(([key]) => key === ewayFilter.value) ? ewayFilter.value : 'needed';
+    directoryPagination.invoice.page = 1;
+    openEditor('invoiceArchive');
+  }
 });
 
 $('#edBody').addEventListener('input', e => {

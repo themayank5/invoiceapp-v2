@@ -65,7 +65,8 @@ The layout also fits phones: see "Using it on a phone" below.
   - a **Backup reminder** (hidden while automatic backup is on, when it works as a quiet 7-day safety net);
   - **Restore** (safety copy first, put back if anything fails) and **Look inside a locked backup** (turns a `.igbackup` file
     into a plain ZIP to see its CSV files, without restoring).
-- **E-way bill help**: a notice on a goods invoice above the limit, a window with the details the portal asks for (copy them,
+- **E-way bill help**: a notice on a goods invoice above the limit, an **E-way Bills** tab beside Saved Invoices in View All
+  Invoices (which invoices need one, which are ready, which are done), a window with the details the portal asks for (copy them,
   or download the portal's bulk-upload JSON file), and a place to keep the e-way bill number, which prints on the invoice.
   The bill itself is still made on the government portal.
 - **HSN code list with GST rates**: type in the HSN/SAC field of the item form and a list of the GST portal's official codes (21,933 goods and 681 service codes) drops down with each code's rate from the official rate chart (as amended up to 31 March 2026); pick one to fill the HSN and GST %. When a code has more than one rate (loose and packed rice), the list shows the chart's rows to choose from. Suggestions only, with the date shown.

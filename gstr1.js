@@ -136,6 +136,32 @@ function gstr1Add(target, taxable, tax, inter, sign = 1) {
 const gstr1Round = o => { ['taxable', 'igst', 'cgst', 'sgst', 'value', 'qty'].forEach(k => { if (k in o) o[k] = money2(o[k]); }); return o; };
 const gstr1Gst = o => money2((o.igst || 0) + (o.cgst || 0) + (o.sgst || 0));
 
+/* ---------- HSN/SAC codes against the GST portal's own list ----------
+   The GST Offline Tool and the portal turn away an HSN/SAC code that is not in the GST HSN master (110310 was refused; 110311 was not).
+   The master is the official list in hsn-codes.js, loaded the first time it is needed (hsn-rates.js). Until it is there the codes are
+   not checked, and the page draws again when it arrives. */
+let gstr1KnownFor = null, gstr1KnownCodes = null;
+function gstr1CodesReady() {
+  if (typeof hsnCodes !== 'undefined' && hsnCodes) {
+    if (gstr1KnownFor !== hsnCodes) { gstr1KnownFor = hsnCodes; gstr1KnownCodes = new Set([...hsnCodes.hsn, ...hsnCodes.sac].map(r => r.c)); }
+    return true;
+  }
+  if (typeof hsnCodesEnsure === 'function') hsnCodesEnsure(() => { if (typeof gstr1Redraw === 'function' && document.querySelector('#gstrBody')) gstr1Redraw(); });
+  return false;
+}
+const gstr1CodeKnown = code => gstr1KnownCodes.has(code);
+// Up to three real codes close to a wrong one: those that share all but its last digit, then its first four digits.
+function gstr1CodeNear(code) {
+  const lists = [code.slice(0, -1), code.slice(0, 4)];
+  for (const prefix of lists) {
+    if (prefix.length < 4) continue;
+    const near = hsnCodes.hsn.filter(r => r.c.startsWith(prefix) && r.c.length >= Math.min(code.length, 6));
+    near.sort((a, b) => Math.abs(a.c.length - code.length) - Math.abs(b.c.length - code.length) || a.c.localeCompare(b.c));
+    if (near.length) return near.slice(0, 3).map(r => { const d = String(hsnCodeText(r) || '').replace(/\s+/g, ' ').replace(/\s+,/g, ',').replace(/\s*:\s*(—|$)/, ' $1').trim(); return `${r.c} (${d.length > 60 ? d.slice(0, 60) + '…' : d})`; });
+  }
+  return [];
+}
+
 /* ---------- the return for one period ---------- */
 function gstr1Data(period, gstin = '') {
   const inPeriod = r => { const d = String(r.invoiceDate || '').slice(0, 10); return d >= period.from && d <= period.to; };
@@ -150,6 +176,7 @@ function gstr1Data(period, gstin = '') {
   const problem = (level, text, extra = {}) => { const key = `${level}|${text}`; if (!seenProblem.has(key)) { seenProblem.add(key); problems.push({ level, text, ...extra }); } };
   const totals = { ...gstr1Blank(), invoices: 0, creditNotes: 0, debitNotes: 0, cancelled: 0 };
   const big = gstr1Settings.bigTurnover;
+  const codesReady = gstr1CodesReady();   // false until the official code list has loaded
 
   if (!mine.length) return { period, gstins, chosen, empty: true, b2b, b2cl, b2cs: [], cdnr, cdnur, nil: [], hsnb2b: [], hsnb2c: [], docs: [], problems, zeroItems: [], totals };
 
@@ -213,6 +240,10 @@ function gstr1Data(period, gstin = '') {
       const strict = registered || big;
       if (!line.hsn) problem(strict ? 'error' : 'warning', `${r.invoiceNo}: ${line.name} has no HSN/SAC code${strict ? '' : ' (optional for sales without a GSTIN)'}.`, { view: index });
       else if (!/^\d+$/.test(line.hsn) || line.hsn.length < need) problem(strict ? 'error' : 'warning', `${r.invoiceNo}: the HSN/SAC ${line.hsn} of ${line.name} needs at least ${need} digits.`, { view: index });
+      else if (codesReady && !gstr1CodeKnown(line.hsn)) {
+        const near = gstr1CodeNear(line.hsn);
+        problem('error', `${r.invoiceNo}: the HSN/SAC ${line.hsn} of ${line.name} is not in the GST HSN list. The GST tool and portal reject it.${near.length ? ` Closest codes: ${near.join(', ')}.` : ''} Correct the code in Item Details. This invoice is already saved, so cancel it and make it again with the right code, or ask your accountant.`, { view: index });
+      }
       const hKey = `${line.hsn}|${uqc}|${line.g}`;
       const h = hsn[side].get(hKey) || { hsn: line.hsn, description: line.name, uqc, rate: line.g, qty: 0, value: 0, ...gstr1Blank() };
       h.qty += service ? 0 : sign * line.qty;
