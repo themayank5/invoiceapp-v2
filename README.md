@@ -50,7 +50,9 @@ The layout also fits phones: see "Using it on a phone" below.
 - **GSTR-1 help** (Reports & GST → GST Return): the sales of a month or quarter arranged by return section (B2B, B2C large and
   small, credit notes, nil-rated, HSN summary, documents issued), with the problems to fix before filing. It downloads
   **CSV files for the GST Returns Offline Tool** (one per section, with steps) and an **Excel file for the
-  accountant**. It does not file the return: import the files in the GST tool and upload from there. Every report
+  accountant**. It does not file the return: import the files in the GST tool and upload from there. A **GSTR-3B** tab beside it
+  is a check sheet for tables 3.1 and 3.2 (sales side only) to compare with what the portal shows. The rules to confirm with a
+  chartered accountant are in `docs/CA-RULES-TO-CONFIRM.txt`. Every report
   downloads as CSV, Excel or PDF.
 - **Trash**: deleted invoices, customers and items stay for 30 days. Undo right after deleting, or **Restore all**
   later. Items return to their original position.

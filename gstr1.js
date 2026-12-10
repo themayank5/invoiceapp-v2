@@ -15,7 +15,7 @@ const GSTR1_SECTIONS = [
   ['nil', 'Nil-rated, exempt, non-GST', 'Table 8', 'Sales at 0%'],
   ['hsnb2b', 'HSN summary: B2B', 'Table 12', 'Goods and services sold to registered customers, by HSN code'],
   ['hsnb2c', 'HSN summary: B2C', 'Table 12', 'Goods and services sold to unregistered customers, by HSN code'],
-  ['docs', 'Documents issued', 'Table 13', 'Invoice and credit note numbers used, with cancelled ones']
+  ['docs', 'Documents issued', 'Table 13', 'Compulsory since the May 2025 return. Invoices, credit notes and debit notes each have their own rows, with cancelled ones']
 ];
 
 let gstr1Settings = loadGstr1Settings();
@@ -24,11 +24,12 @@ let gstr1Gstin = '';           // chosen business GSTIN, when the invoices carry
 const gstr1Open = new Set();   // sections left open
 let gstr1ShowAll = false;      // the whole problem list
 
-function gstr1Defaults() { return { frequency: 'monthly', bigTurnover: false, zero: {}, filed: [] }; }
+function gstr1Defaults() { return { frequency: 'monthly', bigTurnover: false, everBig: false, zero: {}, filed: [] }; }
 function cleanGstr1Settings(raw) {
   const d = gstr1Defaults();
   if (!raw || typeof raw !== 'object') return d;
   d.bigTurnover = raw.bigTurnover === true;
+  d.everBig = raw.everBig === true;   // above ₹5 crore in ANY earlier year since 2017-18: e-invoicing applies for good
   d.frequency = raw.frequency === 'quarterly' && !d.bigTurnover ? 'quarterly' : 'monthly';   // quarterly (QRMP) is only for up to ₹5 crore
   d.filed = [...new Set((Array.isArray(raw.filed) ? raw.filed : []).filter(id => /^(M:\d{4}-\d{2}|Q:\d{4}-[1-4])$/.test(id)))];
   Object.entries(raw.zero || {}).forEach(([k, v]) => { if (GSTR1_ZERO_TYPES.some(([t]) => t === v)) d.zero[k] = v; });
@@ -44,8 +45,10 @@ function saveGstr1Settings() {
 // "Yearly turnover is above ₹5 crore": one answer, asked at setup and shown on the GST Return page. It sets the HSN digits
 // (6 instead of 4) and allows monthly filing only.
 // Above ₹5 crore the law needs e-invoicing (an IRN from the government portal). The app cannot do it: said plainly, wherever the turnover answer is "Yes".
-const EINVOICE_WARNING = 'Above ₹5 crore, GST needs e-invoicing: each invoice to a registered business must be reported to the government e-invoice portal to get an IRN. InvoiceGen cannot do this. Use the government e-invoice portal or your accountant, and do not rely on InvoiceGen invoices alone.';
+const EINVOICE_WARNING = 'If your turnover was above ₹5 crore in any year since 2017-18, GST needs e-invoicing: each invoice to a registered business must be reported to the government e-invoice portal to get an IRN. InvoiceGen cannot do this. Use the government e-invoice portal or your accountant, and do not rely on InvoiceGen invoices alone.';
 const einvoiceWarningHTML = () => `<div class="einvoice-warning" role="note"><strong>E-invoicing is not covered.</strong> ${EINVOICE_WARNING}</div>`;
+const einvoiceApplies = () => gstr1Settings.bigTurnover === true || gstr1Settings.everBig === true;
+function setEverBig(on) { gstr1Settings.everBig = Boolean(on); saveGstr1Settings(); }
 function setBigTurnover(on) {
   gstr1Settings.bigTurnover = Boolean(on);
   const switched = gstr1Settings.bigTurnover && gstr1Settings.frequency === 'quarterly';
@@ -108,6 +111,14 @@ function filedBlockMessage(dateStr, what) {
   return p ? `${p.label} is marked as filed in GST Return, so ${what} is not allowed: it would change the return you filed. Make a credit note or debit note dated in an open month instead (or untick "I have filed" in GST Return if it is not really filed).` : '';
 }
 
+/* ---------- credit note deadline (section 34(2)) ---------- */
+// A credit note can cut your tax only if it is declared by 30 November after the end of the financial year of the invoice
+// (or the annual return date, if that is earlier: the app cannot know it). Invoice of 2025-26 -> 30 November 2026.
+function creditNoteDeadlineYear(invoiceDate) { const y = +String(invoiceDate).slice(0, 4), m = +String(invoiceDate).slice(5, 7); return m >= 4 ? y + 1 : y; }
+const creditNoteDeadline = invoiceDate => (/^\d{4}-\d{2}-\d{2}/.test(String(invoiceDate || '')) ? `${creditNoteDeadlineYear(invoiceDate)}-11-30` : '');
+const creditNoteDeadlineText = invoiceDate => (creditNoteDeadline(invoiceDate) ? `30 November ${creditNoteDeadlineYear(invoiceDate)}` : '');
+const creditNoteIsLate = (invoiceDate, noteDate) => Boolean(creditNoteDeadline(invoiceDate)) && String(noteDate || '').slice(0, 10) > creditNoteDeadline(invoiceDate);
+
 /* ---------- reading one saved document ---------- */
 const gstr1ZeroKey = name => String(name || '').replace(/ \((rate difference|discount after sale|adjustment|additional charge)\)$/, '').trim().toLowerCase();
 const gstr1SellerGstin = r => String(r.snapshot?.seller?.gstin || '').trim().toUpperCase();
@@ -116,12 +127,15 @@ const gstr1State = value => (typeof normalizeSellerState === 'function' ? normal
 const gstr1Threshold = date => (date >= '2024-08-01' ? 100000 : 250000);   // B2C Large limit
 const isInterState = r => { const own = gstr1State(r.snapshot?.seller?.state), pos = gstr1State(r.snapshot?.meta?.pos); return Boolean(own && pos && own !== pos); };
 // Lines with taxable value and GST, after the bill discount (the same working as the reports).
+// A GST seller's sales are in GSTR-1. So are the "No tax" (bill of supply) sales of a seller who HAS a GSTIN: exempt and nil-rated supplies
+// still go in Table 8 and the HSN table. A composition seller files CMP-08 and GSTR-4 instead, and a seller with no GSTIN files nothing.
+const gstr1InReturn = seller => taxModeOf(seller) === 'gst' || (taxModeOf(seller) === 'none' && !isComposition(seller) && Boolean(String(seller?.gstin || '').trim()));
 function gstr1Lines(record) {
   const snap = record.snapshot || {}, incl = snap.priceMode === 'incl', factor = snapshotNetFactor(snap);
   const isNoteDoc = record.status === 'creditnote' || record.status === 'debitnote';
   const original = isNoteDoc ? archivedInvoices.find(r => r.invoiceNo === (snap.creditNote || snap.debitNote)?.against) : null;
   return (snap.items || []).filter(l => String(l.name || '').trim() || +l.rate).map(l => {
-    const g = +l.gst || 0, qty = +l.qty || 0, base = Math.max(0, (+l.rate || 0) * qty - (+l.disc || 0));
+    const g = taxModeOf(snap.seller) === 'gst' ? (+l.gst || 0) : 0, qty = +l.qty || 0, base = Math.max(0, (+l.rate || 0) * qty - (+l.disc || 0));
     const taxable = (incl ? base / (1 + g / 100) : base) * factor;
     const adjustment = record.status === 'debitnote' || (record.status === 'creditnote' && snap.creditNote?.mode !== 'return');   // money only: no goods moved
     const unit = String(l.unit || original?.snapshot?.items?.[l.cnLine]?.unit || 'Nos');
@@ -165,7 +179,7 @@ function gstr1CodeNear(code) {
 /* ---------- the return for one period ---------- */
 function gstr1Data(period, gstin = '') {
   const inPeriod = r => { const d = String(r.invoiceDate || '').slice(0, 10); return d >= period.from && d <= period.to; };
-  const documents = archivedInvoices.map((r, index) => ({ r, index })).filter(({ r }) => ['saved', 'cancelled', 'creditnote', 'debitnote'].includes(r.status) && inPeriod(r) && taxModeOf(r.snapshot?.seller) === 'gst');   // plain bills and own-fee bills are not GST sales
+  const documents = archivedInvoices.map((r, index) => ({ r, index })).filter(({ r }) => ['saved', 'cancelled', 'creditnote', 'debitnote'].includes(r.status) && inPeriod(r) && gstr1InReturn(r.snapshot?.seller));   // plain bills of a seller WITHOUT a GSTIN, own-fee bills and composition bills are not in GSTR-1
   const gstins = [...new Set(documents.map(({ r }) => gstr1SellerGstin(r)).filter(Boolean))].sort();
   const chosen = gstins.length > 1 ? (gstins.includes(gstin) ? gstin : gstins[0]) : '';
   const mine = documents.filter(({ r }) => !chosen || gstr1SellerGstin(r) === chosen);
@@ -207,6 +221,9 @@ function gstr1Data(period, gstin = '') {
     const lines = gstr1Lines(r);
     const original = isNote ? archivedInvoices.find(x => x.invoiceNo === noteInfo.against && x.status !== 'creditnote' && x.status !== 'debitnote') : null;
     if (isDebitNote) totals.debitNotes++; else if (isNote) totals.creditNotes++; else totals.invoices++;
+    const noteAgainstDate = noteInfo.againstDate || original?.invoiceDate || '';
+    if (r.status === 'creditnote' && creditNoteIsLate(noteAgainstDate, r.invoiceDate)) problem('warning', `Credit note ${r.invoiceNo} is dated after ${creditNoteDeadlineText(noteAgainstDate)}, the last date for a credit note against invoice ${noteInfo.against || ''} (section 34(2)). After that date it cannot reduce your tax. Ask your accountant before filing it.`, { view: index });
+    if (r.status === 'creditnote' && noteInfo.taxReturned === 'no') problem('warning', `Credit note ${r.invoiceNo} is to a buyer without a GSTIN and the GST was not given back to the buyer. Then it cannot reduce your tax (section 34(2)). Ask your accountant how to report it.`, { view: index });
     if (isNote && !original) problem('warning', `${noteWord} ${r.invoiceNo} refers to invoice ${noteInfo.against || '(none)'}, which is not in your records.`, { view: index });
     if (registered && validateGstin(gst).status === 'error') problem('error', `${r.invoiceNo}: the customer GSTIN ${gst} is not valid.`, { view: index });
     if (!pos) problem('error', `${r.invoiceNo} has no place of supply, so its state and tax type are unknown.`, { view: index });
@@ -300,7 +317,7 @@ function gstr1Data(period, gstin = '') {
         if (!everyNumber.has(no.toLowerCase())) missing.push(no);
       }
     }
-    if (missing.length) problem('warning', `${missing.length === 1 ? `Number ${missing[0]} is` : `${missing.length} numbers (${missing.slice(0, 4).join(', ')}${missing.length > 4 ? '…' : ''}) are`} missing from your records. A deleted or unused number is counted as cancelled in Table 13.`);
+    if (missing.length) problem('warning', `${missing.length === 1 ? `Number ${missing[0]} is` : `${missing.length} numbers (${missing.slice(0, 4).join(', ')}${missing.length > 4 ? '…' : ''}) are`} missing from your records. A missing number is counted as cancelled in Table 13: check that each one was really spoiled or never issued, and keep proof.`);
     const cancelled = items.filter(i => i.cancelled).length + missing.length;
     return { type: s.type, from: first.no, to: last.no, total: items.length + missing.length, cancelled, net: items.length + missing.length - cancelled };
   }).sort((a, b) => a.type.localeCompare(b.type) || a.from.localeCompare(b.from));
@@ -361,6 +378,14 @@ function gstr1CurrentData() {
   const period = periods.find(p => p.id === gstr1Period);
   return { periods, data: gstr1Data(period, gstr1Gstin) };
 }
+// A period with nothing in it: the return must still be filed (a "nil return"), by the due date.
+function gstrNilReturnNote(period, form) {
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  if (!period || period.to > today) return '';   // a period that has not ended yet
+  const quarterly = gstr1Settings.frequency === 'quarterly';
+  const due = form === 'GSTR-1' ? (quarterly ? 'the 13th of the month after the quarter' : 'the 11th of the next month') : 'its due date';
+  return `<div class="gstr1-status is-warning gstr-nil-note"><b>If you had no sales in ${esc(period.label)}, a nil ${form} must still be filed.</b> The law needs the return even when there is no business (due ${due}${form === 'GSTR-1' ? '' : ': the 20th of the next month for most sellers, the 22nd or 24th for quarterly filers'}). On the GST portal, create the summary and file it with no entries. Nothing needs to be entered here. Dates can change by notification, so check the portal.</div>`;
+}
 function gstr1PageHTML() {
   const { periods, data } = gstr1CurrentData();
   const period = data.period, f = gstr1Settings.frequency;
@@ -372,10 +397,10 @@ function gstr1PageHTML() {
       <label class="gstr1-field">${f === 'quarterly' ? 'Quarter' : 'Month'}<select class="form-select form-select-sm" data-gstr1-period>${periods.map(p => `<option value="${p.id}" ${p.id === period.id ? 'selected' : ''}>${p.label}</option>`).join('')}</select></label>
       ${data.gstins.length > 1 ? `<label class="gstr1-field">Business GSTIN<select class="form-select form-select-sm" data-gstr1-gstin>${data.gstins.map(g => `<option value="${esc(g)}" ${g === data.chosen ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>` : ''}
       <label class="gstr1-check"><input type="checkbox" class="form-check-input" data-gstr1-filed="${esc(period.id)}" ${gstr1Settings.filed.includes(period.id) ? 'checked' : ''}> I have filed ${f === 'quarterly' ? 'this quarter' : 'this month'} <span class="text-muted">(locks cancelling and changing documents dated in it)</span></label>
-      <label class="gstr1-check"><input type="checkbox" class="form-check-input" data-gstr1-big ${gstr1Settings.bigTurnover ? 'checked' : ''}> Last financial year's turnover was above ₹5 crore <span class="text-muted">(monthly filing only, 6-digit HSN)</span></label>
-      ${gstr1Settings.bigTurnover ? einvoiceWarningHTML() : ''}
+      <label class="gstr1-check"><input type="checkbox" class="form-check-input" data-gstr1-big ${gstr1Settings.bigTurnover ? 'checked' : ''}> Last financial year's turnover was above ₹5 crore, all your GST registrations under the same PAN added together <span class="text-muted">(monthly filing only, 6-digit HSN)</span></label>
+      ${einvoiceApplies() ? einvoiceWarningHTML() : ''}
     </div>`;
-  if (data.empty) return `${controls}<div class="gstr1-status is-empty">No saved invoices or credit notes in ${esc(period.label)}. Choose another ${f === 'quarterly' ? 'quarter' : 'month'}.</div>`;
+  if (data.empty) return `${controls}<div class="gstr1-status is-empty">No saved invoices or credit notes in ${esc(period.label)}. Choose another ${f === 'quarterly' ? 'quarter' : 'month'}.</div>${gstrNilReturnNote(period, 'GSTR-1')}`;
 
   const status = errors.length
     ? `<div class="gstr1-status is-error"><b>${errors.length} problem${errors.length === 1 ? '' : 's'} to fix before filing</b>${warnings.length ? ` · ${warnings.length} thing${warnings.length === 1 ? '' : 's'} to check` : ''}</div>`
@@ -482,12 +507,23 @@ async function gstr1CsvZip(data) {
   ].join('\r\n'));
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
 }
-// One workbook for the accountant: a summary sheet, then one sheet per section with the same columns as the CSV files.
-async function gstr1Xlsx(data) {
+// One workbook from a list of sheets: { name, rows: [{ cells: [...], bold }] }. Text is written as text (never as a formula).
+async function gstrXlsxBook(sheets) {
   const xml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
   const col = n => { let s = ''; n++; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
   const cellXml = (v, ref, bold) => (v === '' || v === null || v === undefined ? '' : typeof v === 'number' ? `<c r="${ref}" s="${bold ? 3 : 2}"><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr" s="${bold ? 1 : 0}"><is><t xml:space="preserve">${xml(v)}</t></is></c>`);
   const sheetXml = rows => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>${Array.from({ length: Math.max(...rows.map(r => r.cells.length)) }, (_, i) => `<col min="${i + 1}" max="${i + 1}" width="${i === 0 ? 34 : 18}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((r, ri) => `<row r="${ri + 1}">${r.cells.map((v, i) => cellXml(v, `${col(i)}${ri + 1}`, r.bold)).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  zip.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+  zip.file('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>');
+  sheets.forEach((s, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s.rows)));
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE' });
+}
+// One workbook for the accountant: a summary sheet, then one sheet per section with the same columns as the CSV files.
+async function gstr1Xlsx(data) {
   const problems = data.problems.length ? data.problems.map(x => ({ cells: [x.level === 'error' ? 'Fix' : 'Check', x.text] })) : [{ cells: ['None found'] }];
   const summary = [
     { cells: [`GSTR-1: ${data.period.label}`], bold: true }, { cells: ['Business GSTIN', data.sellerGstin || '(missing)'] }, { cells: ['Created', gstr1Date(todayISO())] }, { cells: [''] },
@@ -499,14 +535,7 @@ async function gstr1Xlsx(data) {
   ];
   const numeric = new Set(['Invoice Value', 'Note Value', 'Taxable Value', 'Total Value', 'Total Quantity', 'Integrated Tax Amount', 'Central Tax Amount', 'State/UT Tax Amount', 'Nil Rated Supplies', 'Exempted(other than nil rated/non GST supply)', 'Non-GST Supplies', 'Rate', 'Total Number', 'Cancelled']);
   const sheets = [{ name: 'Summary', rows: summary }, ...gstr1Files(data).map(f => ({ name: f.sheet, rows: [{ cells: f.head, bold: true }, ...f.rows.map(r => ({ cells: r.map((v, i) => (numeric.has(f.head[i]) && v !== '' && Number.isFinite(Number(v)) ? Number(v) : v)) }))] }))];
-  const zip = new JSZip();
-  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
-  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
-  zip.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`);
-  zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
-  zip.file('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>');
-  sheets.forEach((s, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s.rows)));
-  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE' });
+  return gstrXlsxBook(sheets);
 }
 function gstr1DownloadHTML(data, errorCount) {
   const files = gstr1Files(data);

@@ -85,6 +85,7 @@ async function reloadPayments() {
 async function persistPayments(list) {
   if (!paymentsHandle) throw new Error('payments.csv is not connected. Connect the data folder again.');
   await writeFileBytes(paymentsHandle, paymentsCsv(list));
+  if (typeof auditList === 'function') auditList('Payment', payments, list, p => p.id, p => `${p.invoiceNo || p.id} ${dt(p.date || '')}`);   // Rule 56 edit log
   payments = list;
 }
 

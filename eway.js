@@ -15,7 +15,7 @@ const EWAY_MODES = [[1, 'Road'], [2, 'Rail'], [3, 'Air'], [4, 'Ship / Road cum S
 // The app's units as the portal's unit codes (the portal has no code for a crate).
 const EWAY_UNITS = { 'nos': 'NOS', 'kg': 'KGS', 'gm': 'GMS', 'litre': 'LTR', 'metre': 'MTR', 'sq. metre': 'SQM', 'box': 'BOX', 'packet': 'PAC', 'set': 'SET', 'pair': 'PRS', 'dozen': 'DOZ', 'quintal': 'QTL', 'tonne': 'TON', 'bag': 'BAG', 'crate': 'OTH', 'bunch': 'BUN' };
 // The GST rates the portal's own table accepts (the IGST column; CGST and SGST are half of it).
-const EWAY_IGST_RATES = [0, 0.1, 0.25, 3, 5, 12, 18, 28];
+const EWAY_IGST_RATES = [0, 0.1, 0.25, 1, 1.5, 3, 5, 12, 18, 28];
 
 /* ---------- the limit (a setting kept with the other settings) ---------- */
 function cleanEwaySettings(raw) {
@@ -180,10 +180,21 @@ function ewayFileName() {
 }
 
 /* ---------- when the notice shows ---------- */
+// The value that counts for the limit (Rule 138, Explanation 2): the invoice total with tax, but when one invoice has both exempt and taxable goods
+// the exempt goods are left out. A line at 0% is taken as exempt; an invoice that is all 0% keeps its full value (the app cannot tell what the goods are).
+function ewayConsignmentValue(snap, total) {
+  try {
+    const items = (snap?.items || []).filter(i => String(i.name || '').trim());
+    if (!(items.some(i => !(+i.gst)) && items.some(i => +i.gst > 0))) return Number(total);   // no mix: nothing to leave out
+    const C = ewayFigures(snap);
+    const exempt = round2(C.rows.filter(r => r.filled && r.g === 0).reduce((a, r) => a + r.tx, 0) - (C.groups?.[0]?.discount || 0));
+    return exempt > 0 ? round2(Number(total) - exempt) : Number(total);
+  } catch (error) { return Number(total); }
+}
 function ewayMayBeNeeded(snap, total) {
   if (!snap || (snap.docType && snap.docType !== 'invoice')) return false;
   if (!String(snap.seller?.gstin || '').trim()) return false;
-  return ewayHasGoods(snap) && Number(total) > ewaySettings.limit;
+  return ewayHasGoods(snap) && ewayConsignmentValue(snap, total) > ewaySettings.limit;
 }
 // The yellow notice (or the green line once a number is saved), inside the invoice sheet on screen only.
 function ewayNoticeHTML() {
@@ -194,7 +205,7 @@ function ewayNoticeHTML() {
     if (number && ewayHasGoods(S)) return `<div class="no-print eway-notice is-done" role="note">E-way bill no. <strong>${esc(number)}</strong>${S.eway.date ? ` dated ${esc(dt(S.eway.date))}` : ''}. <button type="button" class="btn btn-sm btn-link" data-eway-open>Details</button></div>`;
     const total = calc().total;
     if (!ewayMayBeNeeded(S, total)) return '';
-    return `<div class="no-print eway-notice" role="note"><span>This invoice may need an e-way bill: it is more than ${esc(rs(ewaySettings.limit))} and carries goods. Make it on the government e-way bill portal before the goods leave. Check your state's limit.</span> <button type="button" class="btn btn-sm btn-warning" data-eway-open>E-way bill details</button></div>`;
+    return `<div class="no-print eway-notice" role="note"><span>This invoice may need an e-way bill: it is more than ${esc(rs(ewaySettings.limit))} (tax included; exempt goods on a mixed bill are not counted) and carries goods. Make it on the government e-way bill portal before the goods leave. Some states allow a higher limit inside the state and some goods are exempt, so check your state's rules. Goods sent to another state for job work need one whatever the value.</span> <button type="button" class="btn btn-sm btn-warning" data-eway-open>E-way bill details</button></div>`;
   } catch (error) { return ''; }
 }
 // The line printed on the invoice once the number is known.
@@ -356,7 +367,7 @@ function ewayStateOf(record) {
   const snap = record?.snapshot;
   if (!record || record.status !== 'saved' || !snap || !ewayHasGoods(snap) || !String(snap.seller?.gstin || '').trim()) return '';
   if (snap.eway?.no) return 'done';
-  return Number(record.total) > ewaySettings.limit ? 'needed' : 'below';
+  return ewayConsignmentValue(snap, record.total) > ewaySettings.limit ? 'needed' : 'below';
 }
 function ewayTabEntries(filter, keep = () => true) {
   const out = [];

@@ -4,7 +4,7 @@
    Loaded after purchases.js and before app.js — it only declares things; app.js globals are used when it runs. */
 
 const EXPENSES_FILE = 'expenses.csv';
-const EXPENSE_HEADERS = ['id', 'date', 'category', 'paid_to', 'bill_no', 'gstin', 'taxable', 'gst_rate', 'cgst', 'sgst', 'igst', 'total', 'pay_mode', 'reference', 'note', 'created'];
+const EXPENSE_HEADERS = ['id', 'date', 'category', 'paid_to', 'bill_no', 'gstin', 'taxable', 'gst_rate', 'cgst', 'sgst', 'igst', 'total', 'pay_mode', 'reference', 'note', 'created', 'credit_blocked'];
 const EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Salaries & wages', 'Transport & delivery', 'Phone & internet', 'Repairs & maintenance', 'Office & shop supplies', 'Fuel', 'Bank charges', 'Advertising', 'Accountant & legal fees', 'Packing material', 'Water', 'Tea & refreshments', 'Other'];
 const EXPENSE_RANGES = [['this-month', 'This month'], ['last-month', 'Last month'], ['this-quarter', 'This quarter'], ['this-fy', 'This financial year'], ['last-fy', 'Last financial year'], ['all', 'All time']];
 
@@ -20,18 +20,18 @@ let expenseCatsOpen = false;   // more categories than fit on one line: all of t
 
 /* ---------- the file ---------- */
 function expensesCsv(list) {
-  return `﻿${EXPENSE_HEADERS.join(',')}\r\n${list.map(x => [x.id, x.date, x.category, x.paidTo, x.billNo, x.gstin, money2(x.taxable).toFixed(2), x.gstRate, money2(x.cgst).toFixed(2), money2(x.sgst).toFixed(2), money2(x.igst).toFixed(2), money2(x.total).toFixed(2), x.payMode, x.reference, x.note, x.created].map(v => csvQuote(v ?? '')).join(',')).join('\r\n')}${list.length ? '\r\n' : ''}`;
+  return `﻿${EXPENSE_HEADERS.join(',')}\r\n${list.map(x => [x.id, x.date, x.category, x.paidTo, x.billNo, x.gstin, money2(x.taxable).toFixed(2), x.gstRate, money2(x.cgst).toFixed(2), money2(x.sgst).toFixed(2), money2(x.igst).toFixed(2), money2(x.total).toFixed(2), x.payMode, x.reference, x.note, x.created, x.blocked ? 'yes' : ''].map(v => csvQuote(v ?? '')).join(',')).join('\r\n')}${list.length ? '\r\n' : ''}`;
 }
 function parseExpensesCsv(text) {
   const t = csvTable(text);
-  const c = { id: t.col('id'), date: t.col('date'), category: t.col('category'), paidTo: t.col('paidto', 'payee'), billNo: t.col('billno'), gstin: t.col('gstin'), taxable: t.col('taxable', 'amount'), gstRate: t.col('gstrate', 'gst'), cgst: t.col('cgst'), sgst: t.col('sgst'), igst: t.col('igst'), total: t.col('total'), payMode: t.col('paymode', 'mode'), reference: t.col('reference'), note: t.col('note'), created: t.col('created') };
+  const c = { id: t.col('id'), date: t.col('date'), category: t.col('category'), paidTo: t.col('paidto', 'payee'), billNo: t.col('billno'), gstin: t.col('gstin'), taxable: t.col('taxable', 'amount'), gstRate: t.col('gstrate', 'gst'), cgst: t.col('cgst'), sgst: t.col('sgst'), igst: t.col('igst'), total: t.col('total'), payMode: t.col('paymode', 'mode'), reference: t.col('reference'), note: t.col('note'), created: t.col('created'), blocked: t.col('creditblocked') };
   return t.rows.map(r => {
     const v = k => cell(r, c[k]);
     const taxable = money2(v('taxable')), cgst = money2(v('cgst')), sgst = money2(v('sgst')), igst = money2(v('igst'));
     return {
       id: v('id') || newRecordId('E'), date: v('date'), category: v('category') || 'Other', paidTo: v('paidTo'), billNo: v('billNo'), gstin: String(v('gstin')).toUpperCase(),
       taxable, gstRate: +v('gstRate') || 0, cgst, sgst, igst, total: money2(v('total')) || money2(taxable + cgst + sgst + igst),
-      payMode: v('payMode') || 'cash', reference: v('reference'), note: v('note'), created: v('created')
+      payMode: v('payMode') || 'cash', reference: v('reference'), note: v('note'), created: v('created'), blocked: /^(yes|true|1)$/i.test(String(v('blocked') || '').trim())
     };
   }).filter(x => x.date && x.total > 0);
 }
@@ -50,6 +50,7 @@ function disconnectExpenseFile() { expenses = []; expensesHandle = null; }
 async function persistExpenses(list) {
   if (!expensesHandle) throw new Error('expenses.csv is not connected. Connect the data folder again.');
   await writeFileBytes(expensesHandle, expensesCsv(list));
+  if (typeof auditList === 'function') auditList('Expense', expenses, list, x => x.id, x => `${x.category} ${dt(x.date)}`);   // Rule 56 edit log
   expenses = list;
 }
 async function addExpenseFileToZip(zip) {
@@ -65,7 +66,7 @@ async function restoreExpenseFileFromZip(zip) {
 
 /* ---------- figures ---------- */
 const expenseGst = x => money2(x.cgst + x.sgst + x.igst);
-const expenseClaimable = x => Boolean(x.gstin) && expenseGst(x) > 0;   // GST credit needs the supplier's GSTIN on the bill
+const expenseClaimable = x => Boolean(x.gstin) && expenseGst(x) > 0 && !x.blocked;   // GST credit needs the supplier's GSTIN on the bill
 const inExpenseRange = (x, range) => { const [from, to] = statementBounds(range); return (!from || x.date >= from) && (!to || x.date <= to); };
 // The GST inside an amount paid (the amount paid includes GST).
 function expenseSplit(total, rate, gstin) {
@@ -108,7 +109,7 @@ function expensesPageHTML() {
       <td class="text-nowrap">${esc(dt(x.date))}</td>
       <td><span class="expense-cat">${esc(x.category)}</span></td>
       <td><div class="cell-stack"><span>${esc(x.paidTo || '—')}</span>${x.billNo || x.note ? `<div class="item-sub">${[x.billNo ? `Bill ${esc(x.billNo)}` : '', esc(x.note || '')].filter(Boolean).join(' · ')}</div>` : ''}</div></td>
-      <td class="text-end"><div class="cell-stack">${expenseGst(x) ? `<span class="text-nowrap">${rs(expenseGst(x))}</span><div class="item-sub">${x.gstRate}%${expenseClaimable(x) ? ' · claimable' : ' · no GSTIN'}</div>` : '<span class="text-muted">—</span>'}</div></td>
+      <td class="text-end"><div class="cell-stack">${expenseGst(x) ? `<span class="text-nowrap">${rs(expenseGst(x))}</span><div class="item-sub">${x.gstRate}%${expenseClaimable(x) ? ' · claimable' : x.blocked ? ' · credit blocked' : ' · no GSTIN'}</div>` : '<span class="text-muted">—</span>'}</div></td>
       <td class="text-end text-nowrap"><b>${rs(x.total)}</b></td>
       <td><div class="cell-stack"><span>${esc(payModeLabel(x.payMode))}</span>${x.reference ? `<div class="item-sub">Ref. ${esc(x.reference)}</div>` : ''}</div></td>
       <td class="directory-row-actions"><button type="button" class="btn btn-sm btn-outline-primary" data-expense-edit="${esc(x.id)}">Edit</button><button type="button" class="btn btn-sm btn-outline-danger" data-expense-delete="${esc(x.id)}">Delete</button></td>
@@ -137,7 +138,7 @@ function expensesPageHTML() {
     <div class="kpi-grid">
       ${card('kpi-blue', 'This Month', rs(sum(month)), `${month.length} expense${month.length === 1 ? '' : 's'}${lastMonth.length ? ` · ${diff > 0 ? `${rs(diff)} more than last month` : diff < 0 ? `${rs(-diff)} less than last month` : 'the same as last month'}` : ''}`)}
       ${card('kpi-green', 'This Financial Year', rs(sum(fy)), `${fy.length} expense${fy.length === 1 ? '' : 's'}`)}
-      ${card('kpi-violet', 'GST Credit (ITC)', rs(itcFy), 'This financial year, from GST bills with the GSTIN')}
+      ${card('kpi-violet', 'GST credit (estimate)', rs(itcFy), 'This financial year, from GST bills with the GSTIN, not blocked')}
       ${card('kpi-amber', 'Biggest This Month', topMonth ? esc(topMonth[0]) : '—', topMonth ? rs(topMonth[1]) : 'No expenses this month')}
     </div>
     ${expensesHandle ? '' : '<div class="alert alert-warning" role="status">Connect your data folder to add expenses. They are saved in expenses.csv.</div>'}
@@ -183,7 +184,8 @@ function expenseDrawerHTML() {
         <label class="customer-drawer-field">Bill no. <small class="text-muted">optional</small><input class="form-control" name="exBillNo" maxlength="40" value="${esc(d.billNo)}" autocomplete="off"></label>
         <label class="customer-drawer-field profile-drawer-wide">Their GSTIN <small class="text-muted">needed to claim the GST</small><input class="form-control text-uppercase" name="exGstin" maxlength="15" value="${esc(d.gstin)}" placeholder="As printed on the bill" autocomplete="off"></label>
       </div>
-      <div class="expense-split" id="exSplit">${expenseSplitHTML(split, d)}</div>` : ''}
+      <div class="expense-split" id="exSplit">${expenseSplitHTML(split, d)}</div>
+      <label class="cn-check mt-2"><input type="checkbox" class="form-check-input" name="exBlocked" ${d.blocked ? 'checked' : ''}> Credit not allowed (section 17(5)): tick this for food and drink, outdoor catering, cars (up to 13 seats), club or gym fees, health or beauty services, building work for yourself, or personal use. The GST then counts as part of the expense.</label>` : ''}
     </div>
     <label class="customer-drawer-field cn-note">Note <small class="text-muted">(optional)</small><input class="form-control" name="exNote" maxlength="200" value="${esc(d.note)}" placeholder="For example: October rent"></label>`;
   $('#expenseError').hidden = true;
@@ -191,7 +193,7 @@ function expenseDrawerHTML() {
 function expenseSplitHTML(split, d) {
   if (!(split.total > 0)) return '<span class="text-muted">Enter the amount paid to see the GST in it.</span>';
   return `Before GST <b>${rs(split.taxable)}</b> + GST <b>${rs(split.tax)}</b>${split.igst ? ' (IGST)' : ' (CGST + SGST)'} = <b>${rs(split.total)}</b>
-    <div class="${d.gstin ? 'text-success' : 'text-warning-emphasis'}">${d.gstin ? `You can claim ${rs(split.tax)} as GST credit.` : 'Without their GSTIN the GST cannot be claimed; it is counted as part of the expense.'}</div>`;
+    <div class="${d.gstin && !d.blocked ? 'text-success' : 'text-warning-emphasis'}">${d.blocked ? 'Credit blocked: the GST is counted as part of the expense.' : d.gstin ? `You may be able to claim ${rs(split.tax)} as GST credit, if the supplier has filed their return and the bill shows in your GSTR-2B.` : 'Without their GSTIN the GST cannot be claimed; it is counted as part of the expense.'}</div>`;
 }
 function openExpenseDrawer(id = '') {
   if (!expensesHandle) { showToast('Connect your data folder first. Expenses are saved in expenses.csv.', { type: 'error' }); return; }
@@ -199,8 +201,8 @@ function openExpenseDrawer(id = '') {
   expenseEditId = x ? x.id : '';
   const last = expenses.slice().sort((a, b) => String(b.created).localeCompare(String(a.created)))[0];
   expenseDraft = x
-    ? { date: x.date, category: x.category, total: x.total.toFixed(2), paidTo: x.paidTo, payMode: x.payMode, reference: x.reference, hasGst: expenseGst(x) > 0, gstRate: x.gstRate || 18, billNo: x.billNo, gstin: x.gstin, note: x.note }
-    : { date: todayISO(), category: expenseCategory || '', total: '', paidTo: '', payMode: last?.payMode || defaultPayMode(), reference: '', hasGst: false, gstRate: 18, billNo: '', gstin: '', note: '' };
+    ? { date: x.date, category: x.category, total: x.total.toFixed(2), paidTo: x.paidTo, payMode: x.payMode, reference: x.reference, hasGst: expenseGst(x) > 0, gstRate: x.gstRate || 18, billNo: x.billNo, gstin: x.gstin, note: x.note, blocked: Boolean(x.blocked) }
+    : { date: todayISO(), category: expenseCategory || '', total: '', paidTo: '', payMode: last?.payMode || defaultPayMode(), reference: '', hasGst: false, gstRate: 18, billNo: '', gstin: '', note: '', blocked: false };
   expenseTrigger = document.activeElement;
   expenseDrawerHTML();
   const drawer = $('#expenseDrawer');
@@ -234,7 +236,7 @@ async function saveExpense() {
   const record = {
     id: old?.id || newRecordId('E'), date: d.date, category, paidTo: String(d.paidTo || '').trim(), billNo: d.hasGst ? String(d.billNo || '').trim() : '', gstin,
     taxable: split.taxable, gstRate: d.hasGst ? +d.gstRate : 0, cgst: split.cgst, sgst: split.sgst, igst: split.igst, total: split.total,
-    payMode: d.payMode || 'cash', reference: String(d.reference || '').trim(), note: String(d.note || '').trim(), created: old?.created || new Date().toISOString()
+    payMode: d.payMode || 'cash', reference: String(d.reference || '').trim(), note: String(d.note || '').trim(), created: old?.created || new Date().toISOString(), blocked: d.hasGst && Boolean(d.blocked)
   };
   const button = $('#expenseSubmit');
   button.disabled = true;
@@ -297,6 +299,7 @@ document.addEventListener('change', e => {
   if (!expenseDraft || !t.closest?.('#expenseDrawer')) return;
   if (t.name === 'exDate') expenseDraft.date = t.value;
   if (t.name === 'exMode') expenseDraft.payMode = t.value;
+  if (t.name === 'exBlocked') { expenseDraft.blocked = t.checked; $('#exSplit').innerHTML = expenseSplitHTML(expenseSplit(expenseDraft.total, expenseDraft.gstRate, expenseDraft.gstin), expenseDraft); }
   if (t.name === 'exHasGst') { expenseDraft.hasGst = t.checked; expenseDrawerHTML(); }
   if (t.name === 'exRate') { expenseDraft.gstRate = +t.value; $('#exSplit').innerHTML = expenseSplitHTML(expenseSplit(expenseDraft.total, expenseDraft.gstRate, expenseDraft.gstin), expenseDraft); }
 });

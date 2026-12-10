@@ -12,10 +12,23 @@ const CSV_HANDLE_STORE = 'directories';
 const CSV_DIRECTORY_KEY = 'app-csv-folder';
 const STATES = [['01', 'Jammu & Kashmir'], ['02', 'Himachal Pradesh'], ['03', 'Punjab'], ['04', 'Chandigarh'], ['05', 'Uttarakhand'], ['06', 'Haryana'], ['07', 'Delhi'], ['08', 'Rajasthan'], ['09', 'Uttar Pradesh'], ['10', 'Bihar'], ['11', 'Sikkim'], ['12', 'Arunachal Pradesh'], ['13', 'Nagaland'], ['14', 'Manipur'], ['15', 'Mizoram'], ['16', 'Tripura'], ['17', 'Meghalaya'], ['18', 'Assam'], ['19', 'West Bengal'], ['20', 'Jharkhand'], ['21', 'Odisha'], ['22', 'Chhattisgarh'], ['23', 'Madhya Pradesh'], ['24', 'Gujarat'], ['26', 'Dadra & Nagar Haveli and Daman & Diu'], ['27', 'Maharashtra'], ['29', 'Karnataka'], ['30', 'Goa'], ['31', 'Lakshadweep'], ['32', 'Kerala'], ['33', 'Tamil Nadu'], ['34', 'Puducherry'], ['35', 'Andaman & Nicobar'], ['36', 'Telangana'], ['37', 'Andhra Pradesh'], ['38', 'Ladakh']];
 const LABELS = ['ORIGINAL FOR RECIPIENT', 'DUPLICATE FOR TRANSPORTER', 'TRIPLICATE FOR SUPPLIER'];
+// Rule 48: a goods invoice has 3 copies, a SERVICES invoice only 2 (Original for Recipient, Duplicate for Supplier).
+const SERVICE_LABELS = ['ORIGINAL FOR RECIPIENT', 'DUPLICATE FOR SUPPLIER'];
+// A services invoice: every named item has a SAC (code starting 99). A mixed or empty bill keeps the 3 goods copies.
+const isServiceOnlyInvoice = () => { const named = (S.items || []).filter(item => String(item.name || '').trim()); return named.length > 0 && named.every(item => /^99/.test(String(item.hsn || '').trim())); };
+const invoiceLabels = () => (isServiceOnlyInvoice() ? SERVICE_LABELS : LABELS);
 const QUANTITY_UNITS = ['Nos', 'Kg', 'Gm', 'Litre', 'Metre', 'Sq. metre', 'Box', 'Packet', 'Set', 'Pair', 'Dozen', 'Quintal', 'Tonne', 'Bag', 'Crate', 'Bunch'];
 // GST rates after the 22 Sep 2025 reform (56th GST Council): 0, 5, 18 and the 40% slab for select luxury/sin goods.
 // 12% and 28% were removed; they are still accepted for older invoices/items and shown as "old rate".
-const GST_RATES = [0, 5, 18, 40];
+// Union territories WITHOUT a legislature charge UTGST instead of SGST on a supply inside the territory (UTGST Act 2017, s.1(2) and 2(8)):
+// 04 Chandigarh, 26 Dadra & Nagar Haveli and Daman & Diu, 31 Lakshadweep, 35 Andaman & Nicobar, 38 Ladakh, 97 Other Territory.
+// Delhi, Puducherry and Jammu & Kashmir have a legislature and keep SGST. A supply between two different territories is inter-state (IGST).
+const UTGST_STATES = ['04', '26', '31', '35', '38', '97'];
+const stateTaxWord = code => (UTGST_STATES.includes(String(code || '').trim().padStart(2, '0')) ? 'UTGST' : 'SGST');
+// Goods rates since 22 Sep 2025 (Notification 9/2025-CT(Rate)): 5, 18, 40, and the special rates 3 (gold, silver, jewellery), 1.5 (diamonds),
+// 0.25 (rough diamonds, precious stones) and 0.1 (goods sold to a registered merchant exporter, Notifications 40/2017 and 41/2017).
+const SPECIAL_GST_RATES = [0.1, 0.25, 1.5, 3];
+const GST_RATES = [0, ...SPECIAL_GST_RATES, 5, 18, 40];
 const LEGACY_GST_RATES = [12, 28];
 const KNOWN_GST_RATES = [...GST_RATES, ...LEGACY_GST_RATES].sort((a, b) => a - b);
 // The seller's tax type: 'gst' (a tax invoice, the default), 'none' (a plain bill) or 'own' (a named fee, for example a mandi fee).
@@ -30,9 +43,15 @@ const COMPOSITION_WORDING = 'Composition taxable person, not eligible to collect
 const compositionInterstate = state => (isComposition(state?.seller) && state.seller.state && state.meta?.pos && state.seller.state !== state.meta.pos ? state.meta.pos : '');
 // Whether the seller's GSTIN is printed: on GST invoices unless switched off; on a bill of supply (No tax) whenever the seller has one,
 // because a registered seller's bill of supply must carry it (CGST Rule 49). Never on a bill with your own fee.
-const sellerGstinShown = seller => Boolean(seller?.gstin) && (taxModeOf(seller) === 'none' || (taxModeOf(seller) === 'gst' && seller.showGstin !== false));
+const sellerGstinShown = seller => Boolean(seller?.gstin) && (taxModeOf(seller) === 'none' || taxModeOf(seller) === 'gst');   // Rule 46(a) / 49: a GST seller's GSTIN is compulsory, never hidden
 const taxNameOf = seller => String(seller?.taxName || '').trim() || 'Fee';
-const billTitleOf = seller => (isComposition(seller) ? 'BILL OF SUPPLY' : String(seller?.billTitle || '').trim() || 'BILL');
+// The title of a bill that is not a GST tax invoice. A seller WITH a GSTIN issues a bill of supply (section 31(3)(c), Rule 49), and a composition seller
+// must head it with the Rule 5 words, so both print BILL OF SUPPLY. A seller WITHOUT a GSTIN may use a neutral name (BILL, CASH MEMO) but never "Tax Invoice" (section 32).
+const billTitleOf = seller => {
+  if (isComposition(seller) || String(seller?.gstin || '').trim()) return 'BILL OF SUPPLY';
+  const typed = String(seller?.billTitle || '').trim();
+  return typed && !/tax\s*invoice/i.test(typed) ? typed : 'BILL';
+};
 const invoiceTaxMode = () => taxModeOf(S.seller);                                          // the invoice on the sheet
 const businessTaxMode = () => taxModeOf((archivePreviewOriginalState || S).seller);       // the business using the app (not an invoice being viewed)
 const itemFeeOf = v => { const n = Number(String(v ?? '').trim().replace('%', '')); return Number.isFinite(n) && n > 0 && n <= 100 ? Math.round(n * 100) / 100 : 0; };
@@ -73,9 +92,14 @@ function enforceTaxMode() {
   document.body.classList.toggle('tax-mode-own', page === 'own');
 }
 const isLegacyGst = rate => LEGACY_GST_RATES.includes(Number(rate));
-const gstLabel = rate => (isLegacyGst(rate) ? `${rate}% (old rate)` : `${rate}%`);
+const gstLabel = rate => (isLegacyGst(rate) ? `${rate}% (old rate)` : SPECIAL_GST_RATES.includes(Number(rate)) ? `${rate}% (special)` : `${rate}%`);
 // Rates offered in a dropdown: the current ones, plus the item's own old rate so existing data still displays correctly.
-const gstOptionsFor = selected => (isLegacyGst(selected) ? [...GST_RATES, Number(selected)].sort((a, b) => a - b) : GST_RATES);
+// 12% and 28% are offered on an invoice only when its "old rate" tick is on (the supply or advance was before 22 Sep 2025, section 14), or when the item already has one.
+const gstOptionsFor = selected => {
+  const oldOn = typeof S !== 'undefined' && S?.meta?.oldRate === true;
+  const extra = oldOn ? LEGACY_GST_RATES : isLegacyGst(selected) ? [Number(selected)] : [];
+  return extra.length ? [...new Set([...GST_RATES, ...extra])].sort((a, b) => a - b) : GST_RATES;
+};
 /* ---------- GSTIN validation (works offline) ----------
    error  = cannot be a GSTIN (wrong length/pattern, unknown state code) → blocks saving
    warn   = well-formed but the check character or PAN type letter does not match → ask the user to confirm
@@ -1546,10 +1570,10 @@ function profileFields(kind) {
 
 // true unless the profile says no (a missing value, as in older files, means show)
 const profileShowGstin = v => v === undefined || v === null || v === '' ? true : !(v === false || /^(false|no|n|0|hide|hidden)$/i.test(String(v).trim()));
-const taxModeSelectHTML = value => `<label class="customer-drawer-field profile-drawer-wide" data-field="taxMode">Tax type<select class="form-select" name="taxMode" data-taxmode-select>${TAX_MODES.map(([v, l]) => `<option value="${v}" ${v === taxModeRaw({ taxMode: value }) ? 'selected' : ''}>${l}</option>`).join('')}</select><small class="form-text" data-taxmode-comp-hint ${taxModeRaw({ taxMode: value }) === 'composition' ? '' : 'hidden'}>Your bill is printed as a Bill of Supply with the line "${COMPOSITION_WORDING}". You cannot charge GST or sell to another state.</small><small class="form-text" data-taxmode-hint ${['none', 'composition'].includes(taxModeRaw({ taxMode: value })) ? '' : 'hidden'}>If you enter a GSTIN above, it is printed on the bill together with the HSN/SAC codes and your customer\'s GSTIN: a GST-registered seller\'s bill of supply must show them.</small></label>`;
+const taxModeSelectHTML = value => `<label class="customer-drawer-field profile-drawer-wide" data-field="taxMode">Tax type<select class="form-select" name="taxMode" data-taxmode-select>${TAX_MODES.map(([v, l]) => `<option value="${v}" ${v === taxModeRaw({ taxMode: value }) ? 'selected' : ''}>${l}</option>`).join('')}</select><small class="form-text" data-taxmode-comp-hint ${taxModeRaw({ taxMode: value }) === 'composition' ? '' : 'hidden'}>Your bill is printed as a Bill of Supply with the line "${COMPOSITION_WORDING}". You cannot charge GST or sell to another state.</small><small class="form-text" data-taxmode-none-hint ${taxModeRaw({ taxMode: value }) === 'none' ? '' : 'hidden'}>Use No tax with a GSTIN only if everything you sell is exempt from GST. Taxable items need the GST tax type and a tax invoice. Your No tax sales still go into the GSTR-1 exempt and HSN tables.</small><small class="form-text" data-taxmode-hint ${['none', 'composition'].includes(taxModeRaw({ taxMode: value })) ? '' : 'hidden'}>If you enter a GSTIN above, it is printed on the bill together with the HSN/SAC codes and your customer\'s GSTIN: a GST-registered seller\'s bill of supply must show them.</small></label>`;
 // The coloured label under a seller's name in the Seller Info list: its tax type.
 const profileTaxBadgeHTML = profile => { const mode = taxModeOf(profile); return `<div><span class="tax-badge is-${mode}">${mode === 'gst' ? 'GST' : isComposition(profile) ? 'Composition scheme' : mode === 'none' ? 'No tax (plain bill)' : `Own tax: ${esc(profile.taxName)}`}</span></div>`; };
-const taxFieldHidden = (key, mode) => (key === 'taxName' ? mode !== 'own' : key === 'billTitle' ? mode === 'gst' || mode === 'composition' : key === 'showGstin' ? mode !== 'gst' : false);   // mode: the raw tax type
+const taxFieldHidden = (key, mode) => (key === 'taxName' ? mode !== 'own' : key === 'billTitle' ? mode === 'gst' || mode === 'composition' : key === 'showGstin' ? true : false);   // the "show my GSTIN" tick is gone: the seller's GSTIN is compulsory on every invoice   // mode: the raw tax type
 // Show only the fields that belong to the chosen tax type.
 function syncTaxFields(root) {
   const select = root?.querySelector?.('[data-taxmode-select]');
@@ -1557,6 +1581,8 @@ function syncTaxFields(root) {
   const hint = root.querySelector('[data-taxmode-hint]');
   if (hint) hint.hidden = !['none', 'composition'].includes(select.value);
   const compHint = root.querySelector('[data-taxmode-comp-hint]');
+  const noneHint = root.querySelector('[data-taxmode-none-hint]');
+  if (noneHint) noneHint.hidden = select.value !== 'none';
   if (compHint) compHint.hidden = select.value !== 'composition';
   ['taxName', 'billTitle', 'showGstin'].forEach(key => { const el = root.querySelector(`[data-field="${key}"]`); if (el) el.hidden = taxFieldHidden(key, select.value); });
 }
@@ -1566,7 +1592,7 @@ const profileCheckLabel = (key, label) => esc(label) + (key === 'showGstin' ? ' 
 function normalizeProfile(kind, values) {
   if (kind === 'seller') return {
     name: String(values.name || '').trim(), gstin: String(values.gstin || '').trim(),
-    showGstin: profileShowGstin(values.showGstin),             // false = the GSTIN is left off the invoice
+    showGstin: true,             // always shown (Rule 46(a)); old files with "false" are ignored
     taxMode: taxModeRaw(values),                                 // 'gst' (default), 'none', 'composition' or 'own'
     taxName: String(values.taxName || '').trim(),                // the name of your own tax or fee
     billTitle: String(values.billTitle || '').trim(),            // the title printed on a bill (none / own)
@@ -1876,6 +1902,7 @@ function save() {
     }
     const previousRecords = archivedInvoices;
     archivedInvoices = records;
+    if (typeof auditInvoices === 'function') auditInvoices(previousRecords, records);   // Rule 56 edit log
     await syncStockWithInvoices(previousRecords, records);
   }
 
@@ -2579,6 +2606,7 @@ function save() {
       }
       throw new Error(`Could not update customers.csv: ${error.message}`);
     }
+    if (typeof auditList === 'function') auditList('Customer', previousCustomers, customers, c => `${String(c.name || '').toLowerCase()}|${String(c.gstin || '').toUpperCase()}`, c => c.name || '(no name)');   // Rule 56 edit log
   }
 
   async function connectCustomerCsv(providedHandle = null, navigate = true) {
@@ -3207,6 +3235,7 @@ function save() {
       if (!saveCatalogItems(previousItems)) console.error('Could not restore the item catalog after a CSV write failure.');
       throw new Error(`Could not update items.csv: ${error.message}`);
     }
+    if (typeof auditList === 'function') auditList('Item', previousItems, items, i => String(i.name || '').toLowerCase(), i => i.name || '(no name)');   // Rule 56 edit log
   }
 
   function itemDirectoryHTML() {
@@ -3892,7 +3921,7 @@ function save() {
 
   /* ---------- reports: sales, GST, day book, party-wise, profit + CSV / Excel / PDF export ---------- */
   let reportRange = 'this-fy', reportFrom = '', reportTo = '', reportGroup = 'customer', reportChartBy = 'month', reportType = 'sales', reportParty = '';
-  const REPORT_TYPES = [['sales', 'Sales'], ['pl', 'Profit & loss'], ['gstpay', 'GST to pay'], ['gst', 'GST by rate'], ['profit', 'Profit by item'], ['daybook', 'Day book'], ['party', 'Party-wise'], ['receivables', 'Receivables']];
+  const REPORT_TYPES = [['sales', 'Sales'], ['pl', 'Profit & loss'], ['gstpay', 'Estimated GST position'], ['gst', 'GST by rate'], ['profit', 'Profit by item'], ['daybook', 'Day book'], ['party', 'Party-wise'], ['receivables', 'Receivables']];
   const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const monthLabel = ym => `${MONTH_NAMES[(+ym.slice(5, 7) || 1) - 1]} ${ym.slice(0, 4)}`;
   const shortMoney = v => {
@@ -3909,11 +3938,13 @@ function save() {
     ['nodue', 'No due date', '#94a3b8'], ['current', 'Not yet due', '#22c55e'], ['d30', '1–30 days late', '#eab308'],
     ['d60', '31–60 days late', '#f97316'], ['d90', '61–90 days late', '#ef4444'], ['d90p', 'Over 90 days late', '#991b1b']
   ];
-  function receivablesData() {
+  function receivablesData(from = '', to = '') {   // from / to: only invoices dated in that range (the Dashboard's filter); none = every saved invoice
     const buckets = Object.fromEntries(AGEING_BUCKETS.map(([key]) => [key, { amount: 0, count: 0 }]));
     const people = new Map();
     const totals = { owed: 0, count: 0, overdue: 0, overdueCount: 0, soon: 0, soonCount: 0 };
     archivedInvoices.filter(invoice => invoiceKind(invoice) === 'saved').forEach(invoice => {
+      const day = String(invoice.invoiceDate || '').slice(0, 10);
+      if ((from && day < from) || (to && day > to)) return;
       const info = invoicePaymentState(invoice);
       if (!(info.due > 0)) return;
       const d = invoiceDueInfo(invoice, info);
@@ -4041,12 +4072,60 @@ function save() {
     const unbilled = typeof supplies !== 'undefined' ? supplies.filter(s => !supplyIsBilled(s) && inRange(s.date)) : [];
     const returns = typeof purchases !== 'undefined' ? purchases.flatMap(b => (b.returns || []).map(r => ({ ...r, bill: b }))).filter(r => inRange(r.date)) : [];
     const spent = typeof expenses !== 'undefined' ? expenses.filter(x => inRange(x.date)) : [];
-    const hasGstin = b => Boolean(supplierById(b.supplierId)?.gstin);
+    const hasGstin = b => Boolean(supplierById(b.supplierId)?.gstin) && !b.blocked;   // a bill marked as blocked credit (section 17(5)) gives none
     const heads = list => list.reduce((a, x) => ({ cgst: a.cgst + (+x.cgst || 0), sgst: a.sgst + (+x.sgst || 0), igst: a.igst + (+x.igst || 0) }), { cgst: 0, sgst: 0, igst: 0 });
     return { from, to, inRange, bills, unbilled, returns, spent, hasGstin, heads,
       itcBills: heads(bills.filter(hasGstin)), itcReturns: heads(returns.filter(r => hasGstin(r.bill))), itcExpenses: heads(spent.filter(x => expenseClaimable(x))),
       lostGst: round2(bills.filter(b => !hasGstin(b)).reduce((a, b) => a + b.cgst + b.sgst + b.igst, 0) + spent.filter(x => !expenseClaimable(x)).reduce((a, x) => a + expenseGst(x), 0)) };
   }
+  // For the Dashboard (dashboard.js): the Reports code works out the figures, so the two pages always agree.
+  window.dashboardBridge = {
+    bounds: range => archiveRangeBounds(range),
+    // sales, GST collected, purchases, expenses, profit and the estimated GST position for a date range
+    figures(from, to) {
+      const keep = [reportRange, reportFrom, reportTo, reportType];
+      reportRange = 'custom'; reportFrom = from; reportTo = to;
+      try {
+        const agg = reportAggregate(), buy = reportBuying();
+        reportType = 'pl';
+        const pl = reportDataset(agg).pl || null;
+        const heads = h => round2(h.cgst + h.sgst + h.igst);
+        const credit = round2(heads(buy.itcBills) - heads(buy.itcReturns) + heads(buy.itcExpenses));
+        return {
+          invoices: agg.totals.count, sales: round2(agg.totals.total), taxable: round2(agg.totals.taxable), gst: round2(agg.totals.tax),
+          purchases: round2(buy.bills.reduce((a, b) => a + b.total - billReturned(b), 0)),
+          expenses: round2(buy.spent.reduce((a, x) => a + x.total, 0)),
+          profit: pl ? round2(pl.net) : null, gstPosition: round2(agg.totals.tax - credit)
+        };
+      } finally { [reportRange, reportFrom, reportTo, reportType] = keep; }
+    },
+    month: offset => monthBounds(offset),
+    // the five biggest customers and items by sales in a date range
+    top(from, to) {
+      const keep = [reportRange, reportFrom, reportTo];
+      reportRange = 'custom'; reportFrom = from; reportTo = to;
+      try {
+        const agg = reportAggregate();
+        return {
+          customers: reportRows(agg, 'customer').slice(0, 5).map(r => ({ name: r.label, total: round2(r.total), count: r.count })),
+          items: reportRows(agg, 'item').slice(0, 5).map(r => ({ name: r.label, total: round2(r.total), qty: r.qty }))
+        };
+      } finally { [reportRange, reportFrom, reportTo] = keep; }
+    },
+    receivables: (from, to) => receivablesData(from, to),
+    lowStock: () => catalogItems.filter(item => ['warning', 'danger', 'out'].includes(itemStockState(item))).length,
+    ewayOn: () => ewayTabOn(),
+    go(target) {
+      const [kind, what] = String(target).split(':');
+      if (kind === 'report') { reportType = what; openEditor('reports'); }
+      else if (kind === 'archive') { archiveTab = what; openEditor('invoiceArchive'); }
+      else if (kind === 'newinvoice') { showGeneratePage(); document.getElementById('btnNew')?.click(); }
+      else if (kind === 'newbill') { openEditor('purchases'); if (typeof openPurchaseDrawer === 'function') openPurchaseDrawer('', { kind: 'bill' }); }
+      else if (kind === 'newexpense') { openEditor('expenses'); if (typeof openExpenseDrawer === 'function') openExpenseDrawer(); }
+      else if (kind === 'gstr1' || kind === 'gstr3b') { gstrTab = kind; openEditor('gstr'); }
+      else openEditor(kind === 'items' ? 'itemDirectory' : kind);
+    }
+  };
   const plCosts = () => { const m = new Map(); catalogItems.forEach(item => m.set(String(item.name || '').trim().toLowerCase(), +item.cost > 0 ? +item.cost : 0)); return m; };
 
   function reportDataset(agg) {
@@ -4092,9 +4171,9 @@ function save() {
       agg.records.forEach(r => { if (r.intra) { out.cgst += r.tax / 2; out.sgst += r.tax / 2; } else out.igst += r.tax; });
       const credit = { cgst: buy.itcBills.cgst - buy.itcReturns.cgst + buy.itcExpenses.cgst, sgst: buy.itcBills.sgst - buy.itcReturns.sgst + buy.itcExpenses.sgst, igst: buy.itcBills.igst - buy.itcReturns.igst + buy.itcExpenses.igst };
       return {
-        title: 'GST to pay, by month', file: 'gst-to-pay', empty: 'No sales, purchases or expenses in this period yet.',
+        title: 'Estimated GST position, by month', file: 'gst-to-pay', empty: 'No sales, purchases or expenses in this period yet.',
         gstpay: { out, credit, lost: buy.lostGst },
-        note: `GST to pay = GST collected on sales − GST credit (input tax credit) on purchase bills and expenses. Credit counts only for bills from suppliers with a GSTIN, less GST on goods returned to suppliers. A minus figure is credit carried to the next month. This is a guide for your GST return; your accountant files the final figures.`,
+        note: `Estimated GST position = GST collected on sales − GST credit (input tax credit) on purchase bills and expenses. This is NOT your return. Credit here counts bills from suppliers with a GSTIN that are not marked as blocked, less GST on goods returned to suppliers. In the real return, credit is allowed only if the supplier has filed their return and the bill shows in your GSTR-2B, and the blocked credit of section 17(5), reversals, reverse charge and interest are not worked out here. Compare with GSTR-2B and ask your accountant before paying or filing.`,
         cols: [{ h: 'Month', kind: 'text' }, { h: 'GST collected', kind: 'money' }, { h: 'Credit: purchases', kind: 'money' }, { h: 'Credit: expenses', kind: 'money' }, { h: 'GST to pay', kind: 'money' }],
         rows, foot: rows.length ? ['Total', sum(1), sum(2), sum(3), sum(4)] : null
       };
@@ -4111,7 +4190,7 @@ function save() {
       const sum = i => round2(rows.reduce((a, r) => a + r[i], 0));
       return {
         title: 'GST collected by rate', file: 'gst-by-rate', note: `CGST and SGST are for sales within your state, IGST for sales to other states. Saved invoices${agg.totals.creditNotes ? `, less ${agg.totals.creditNotes} credit note${agg.totals.creditNotes === 1 ? '' : 's'} (${rs(round2(agg.totals.credited))})` : ' only'}.`,
-        cols: [{ h: 'GST rate', kind: 'text' }, { h: 'Taxable value', kind: 'money' }, { h: 'CGST', kind: 'money' }, { h: 'SGST', kind: 'money' }, { h: 'IGST', kind: 'money' }, { h: 'Total GST', kind: 'money' }],
+        cols: [{ h: 'GST rate', kind: 'text' }, { h: 'Taxable value', kind: 'money' }, { h: 'CGST', kind: 'money' }, { h: 'SGST / UTGST', kind: 'money' }, { h: 'IGST', kind: 'money' }, { h: 'Total GST', kind: 'money' }],
         rows, foot: rows.length ? ['Total', sum(1), sum(2), sum(3), sum(4), sum(5)] : null
       };
     }
@@ -4286,7 +4365,7 @@ function save() {
       const g = ds.gstpay, o = g.out.cgst + g.out.sgst + g.out.igst, c = g.credit.cgst + g.credit.sgst + g.credit.igst, net = round2(o - c);
       return [
         card('kpi-blue', 'GST Collected', rs(round2(o)), 'On sales, after credit notes'),
-        card('kpi-violet', 'GST Credit (ITC)', rs(round2(c)), 'Purchase bills and expenses'),
+        card('kpi-violet', 'GST credit (estimate)', rs(round2(c)), 'Purchase bills and expenses; claim only what the portal allows'),
         card(net > 0 ? 'kpi-rose' : 'kpi-green', net > 0 ? 'GST To Pay' : 'Credit To Carry Forward', rs(Math.abs(net)), net > 0 ? 'Collected minus credit' : 'More credit than GST collected'),
         card('kpi-amber', 'GST You Cannot Claim', rs(g.lost), g.lost ? 'Bills without the supplier\'s GSTIN' : 'Every GST bill has a GSTIN')
       ].join('');
@@ -4364,8 +4443,8 @@ function save() {
       const net = { cgst: g.out.cgst - g.credit.cgst, sgst: g.out.sgst - g.credit.sgst, igst: g.out.igst - g.credit.igst };
       extra = `<div class="rp-card"><div class="rp-card-head"><strong>For the whole period, by tax</strong></div>
         <div class="customer-directory-table-wrap"><table class="table table-sm align-middle rp-gst-heads"><thead><tr><th></th><th class="text-end">CGST</th><th class="text-end">SGST</th><th class="text-end">IGST</th><th class="text-end">Total</th></tr></thead>
-        <tbody>${row('GST collected on sales', g.out)}${row('Less: GST credit', { cgst: -g.credit.cgst, sgst: -g.credit.sgst, igst: -g.credit.igst })}${row('GST to pay', net, 'rp-strong')}</tbody></table></div>
-        <div class="form-text">In the GST return, IGST credit is used first, then CGST and SGST credit; the total to pay stays the same.</div></div>`;
+        <tbody>${row('GST collected on sales', g.out)}${row('Less: GST credit', { cgst: -g.credit.cgst, sgst: -g.credit.sgst, igst: -g.credit.igst })}${row('Estimated GST position', net, 'rp-strong')}</tbody></table></div>
+        <div class="form-text">In the GST return, IGST credit is used first; CGST credit cannot be used to pay SGST (and the other way round), so the real amount to pay can differ. Your accountant works it out.</div></div>`;
     }
     if (reportType === 'pl') {
       const p = ds.pl, max = Math.max(p.sales, 1), bar = (label, v, cls) => `<div class="pl-bar-row"><span class="pl-bar-label">${label}</span><div class="pl-bar-track"><div class="pl-bar ${cls}" style="width:${Math.max(0, Math.min(100, v / max * 100)).toFixed(1)}%"></div></div><span class="pl-bar-value">${rs(round2(v))}</span></div>`;
@@ -4682,7 +4761,7 @@ function save() {
           <td class="directory-row-actions"><div class="invoice-archive-actions"><button type="button" class="btn btn-sm btn-outline-primary" data-eway-details="${index}">Details</button><button type="button" class="btn btn-sm btn-outline-secondary" data-invoice-view="${index}">View</button></div></td>
         </tr>`;
     }).join('') : `<tr><td colspan="7" class="customer-directory-empty">${query || archiveRange !== 'all' ? 'No invoices match your search or selected period.' : ewayTabFilter === 'needed' ? 'No saved invoice needs an e-way bill right now.' : ewayTabFilter === 'done' ? 'No invoice has an e-way bill number saved yet.' : 'No invoice with goods is below the limit.'}</td></tr>`;
-    return `${ewayTabFilter === 'below' ? '<div class="eway-below-note" role="note">Invoices going in one vehicle together may add up to more than the limit. Then one e-way bill is needed for them. Check the rules in your state.</div>' : ''}<div class="customer-directory-table-wrap">
+    return `${ewayTabFilter === 'below' ? '<div class="eway-below-note" role="note">Invoices going in one vehicle together may add up to more than the limit. For goods going to another state the transporter then has to make an e-way bill, so tell them. Goods sent to another state for job work need an e-way bill whatever the value. Check the rules in your state.</div>' : ''}<div class="customer-directory-table-wrap">
       <table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table eway-tab-table">
         <thead class="table-light"><tr><th scope="col"><span class="visually-hidden">Tick</span></th><th scope="col">Invoice No.</th><th scope="col">Customer Name</th><th scope="col">Total Amount</th><th scope="col">E-way bill</th><th scope="col">Invoice Date</th><th scope="col">Actions</th></tr></thead>
         <tbody>${rows}</tbody>
@@ -5284,7 +5363,7 @@ function save() {
         upi: 'Enter UPI ID',
         signName: 'Leave empty to use the business name',
         taxName: 'For example Mandi fee',
-        billTitle: 'For example BILL, Cash memo or Bill of Supply',
+        billTitle: 'For example BILL or Cash memo. With a GSTIN the bill always says Bill of Supply.',
         profileName: 'Enter a name for this set',
         terms: 'Enter one term or condition per line'
       };
@@ -5296,7 +5375,7 @@ function save() {
     };
     const renderRow = (profile, index) => {
       const cells = kind === 'seller'
-        ? `<td>${esc(profile.name)}${profileTaxBadgeHTML(profile)}</td><td>${esc(profile.gstin)}${profile.gstin && profile.showGstin === false ? '<div class="item-sub">Hidden on invoices</div>' : ''}</td><td>${esc(profile.addr)}</td><td>${esc(profile.mobile)}</td><td>${esc(profile.email)}</td><td>${esc(profile.state)}</td><td>${profile.logo ? 'Set' : ''}</td><td>${profile.sig ? 'Set' : ''}</td>`
+        ? `<td>${esc(profile.name)}${profileTaxBadgeHTML(profile)}</td><td>${esc(profile.gstin)}</td><td>${esc(profile.addr)}</td><td>${esc(profile.mobile)}</td><td>${esc(profile.email)}</td><td>${esc(profile.state)}</td><td>${profile.logo ? 'Set' : ''}</td><td>${profile.sig ? 'Set' : ''}</td>`
         : kind === 'bank'
           ? `<td>${esc(profile.bank)}</td><td>${esc(profile.acc)}</td><td>${esc(profile.ifsc)}</td><td>${esc(profile.branch)}</td><td>${esc(profile.upi)}</td><td>${profile.qrAmt ? 'Yes' : 'No'}</td>`
           : `<td>${esc(profile.profileName)}</td><td colspan="2">${profile.terms.map((term, termIndex) => `${termIndex + 1}. ${esc(term)}`).join('<br>')}</td>`;
@@ -5381,6 +5460,7 @@ function save() {
       if (!saveProfiles(kind, previousProfiles)) console.error(`Could not restore ${kind} profiles after a CSV write failure.`);
       throw new Error(`Could not update ${kind}.csv: ${error.message}`);
     }
+    if (typeof auditList === 'function') auditList(kind === 'seller' ? 'Seller profile' : kind === 'bank' ? 'Bank profile' : 'Terms profile', previousProfiles, profiles, p => String(p.name || p.profileName || p.bank || '').toLowerCase(), p => p.name || p.profileName || p.bank || '(no name)');   // Rule 56 edit log
   }
 
   async function connectProfileCsv(kind, providedHandle = null, navigate = true) {
@@ -5523,6 +5603,8 @@ function save() {
     if (kind === 'seller') {
       if (!profile.name || !profile.addr) return 'Business name and address are required.';
       if (taxModeOf(profile) === 'own' && !profile.taxName) return 'Enter the name of your tax or fee, for example Mandi fee.';
+      if (forForm && taxModeOf(profile) === 'own' && profile.gstin) return 'A seller with a GSTIN cannot use your own tax or fee instead of GST. Choose GST (a tax invoice), or No tax if everything you sell is exempt. Remove the GSTIN only if you are not registered.';
+      if (forForm && !profile.gstin && /tax\s*invoice/i.test(profile.billTitle || '')) return 'A seller without a GSTIN must not call a bill a Tax Invoice or charge GST (section 32). Use BILL or Cash memo.';
       if (forForm && isComposition(profile) && !profile.gstin) return 'A composition scheme seller has a GSTIN. Enter it, or choose another tax type.';
       if (forForm) { const problem = sellerDetailsProblem(profile); if (problem) return problem; }   // the same phone / email checks as every other form
       if (profile.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) return 'Enter a valid business email address.';
@@ -6384,7 +6466,8 @@ function sheetHTML(label) {
   const registeredBill = taxMode === 'none' && Boolean(s.gstin);   // the bill of supply of a GST-registered seller: it shows HSN/SAC and the buyer's GSTIN (CGST Rule 49)
   const showHsn = taxMode === 'gst' || registeredBill;
   const missingHsn = registeredBill ? C.rows.map((r, i) => (r.filled && !String(r.hsn || '').trim() ? i + 1 : 0)).filter(Boolean) : [];
-  const taxLabel = taxMode === 'own' ? feeName : C.intra ? 'CGST+SGST' : 'IGST';
+  const stTax = stateTaxWord(s.state);   // SGST, or UTGST for a union territory without a legislature
+  const taxLabel = taxMode === 'own' ? feeName : C.intra ? `CGST+${stTax}` : 'IGST';
   const cs1 = taxMode === 'none' ? (registeredBill ? 5 : 4) : taxMode === 'own' ? 5 : 6, cs2 = taxMode === 'none' ? 1 : 2;   // the printed totals span the columns that are shown
   const taxableLabel = taxMode === 'own' ? L('Amount') : L('Taxable Amount'), showTaxable = taxMode !== 'none';
 
@@ -6402,7 +6485,7 @@ function sheetHTML(label) {
     }
     if (C.intra) {
       const h = round2(t / 2);
-      const label = `GST ${g}% (CGST ${g / 2}% + SGST ${g / 2}%)`;
+      const label = `GST ${g}% (CGST ${g / 2}% + ${stTax} ${g / 2}%)`;
       const value = `${rs(t)} (${rs(h)} + ${rs(round2(t - h))})`;
       taxRows += `<div>${label}</div><div>${value}</div>`;
       printTaxRows += `<tr><td colspan="${cs1}">${label}</td><td colspan="${cs2}">${value}</td></tr>`;
@@ -6455,7 +6538,7 @@ function sheetHTML(label) {
   }
   const terms = S.terms.list.filter(term => term.trim()).map((term, i) => `${i + 1}. ${esc(term)}`).join('<br>');
   const ship = c.shipSame ? c.billing : c.shipping;
-  const showCustGstin = Boolean(c.gstin) && !c.hideGstin && showHsn;   // the buyer's GSTIN goes with the HSN: GST invoices and a registered seller's bill of supply   // the invoice's own choice: untick "Show GSTIN" beside the price list
+  const showCustGstin = Boolean(c.gstin) && showHsn;   // the buyer's GSTIN goes with the HSN: GST invoices and a registered seller's bill of supply. Rule 46(d) / 49(d): a registered buyer's GSTIN is compulsory, so it can no longer be hidden
   const shipContact = c.shipSame
     ? `${c.phone ? `<br><b>${L('Phone:')}</b> ` + esc(c.phone) : ''}${c.email ? `<br><b>${L('Email:')}</b> ` + esc(c.email) : ''}${showCustGstin ? '<br><b>GSTIN:</b> ' + esc(c.gstin) : ''}`
     : `${c.shippingPhone ? `<br><b>${L('Ph:')}</b> ` + esc(c.shippingPhone) : ''}${c.shippingEmail ? `<br><b>${L('Email:')}</b> ` + esc(c.shippingEmail) : ''}`;
@@ -6466,7 +6549,7 @@ function sheetHTML(label) {
 
   /* ---- Shared pieces: every template shows the same content; a template only arranges these differently. ---- */
   const mToggle = (key, text) => `<button type="button" class="m-toggle no-print" data-mtoggle="${key}" aria-expanded="${mobileOpen.has(key)}">${text} <span class="m-chev" aria-hidden="true">▾</span></button>`;
-  const sellerInfo = `<div class="m-seller"><b class="comp-name">${esc(s.name)}</b>${mToggle('meta', 'Invoice details')}<span class="m-more">${taxMode === 'gst' ? (s.showGstin === false ? '' : `<br><b>GSTIN:</b> ${esc(s.gstin)}`) : sellerGstinShown(s) ? `<br><b>GSTIN:</b> ${esc(s.gstin)}` : ''}<br><b>${L('Address:')}</b> <span class="address-text">${ml(s.addr)}</span><br><b>${L('Mobile:')}</b> ${esc(s.mobile)}<br><b>${L('Email:')}</b> ${esc(s.email)}</span></div>`;
+  const sellerInfo = `<div class="m-seller"><b class="comp-name">${esc(s.name)}</b>${mToggle('meta', 'Invoice details')}<span class="m-more">${taxMode === 'gst' ? (s.gstin ? `<br><b>GSTIN:</b> ${esc(s.gstin)}` : '') : sellerGstinShown(s) ? `<br><b>GSTIN:</b> ${esc(s.gstin)}` : ''}<br><b>${L('Address:')}</b> <span class="address-text">${ml(s.addr)}</span><br><b>${L('Mobile:')}</b> ${esc(s.mobile)}<br><b>${L('Email:')}</b> ${esc(s.email)}</span></div>`;
   const sellerElegant = `<div class="le-seller m-seller"><b class="comp-name">${esc(s.name)}</b>${mToggle('meta', 'Invoice details')}<span class="m-more"><div class="le-contact">${[s.addr ? `<span class="address-text">${ml(s.addr)}</span>` : '', s.mobile ? `${L('Mobile:')} ${esc(s.mobile)}` : '', s.email ? `${L('Email:')} ${esc(s.email)}` : ''].filter(Boolean).join('<span class="le-dot">•</span>')}</div>${sellerGstinShown(s) ? `<div class="le-gstin">GSTIN: ${esc(s.gstin)}</div>` : ''}</span></div>`;
   const logoDiv = !st.showLogo ? '' : `<div class="logo">${imageSrc(s.logo) ? `<img src="${esc(imageSrc(s.logo))}" alt="Logo">` : ''}</div>`;
   const dateInput = (l, v, key) => `<input type="date" class="inv-date-input no-print" value="${v || ''}" data-meta="${key}" ${key === 'due' || key === 'valid' ? `min="${esc(m.date || '')}"` : ''} aria-label="${l}" title="Select ${l.toLowerCase()}"><span class="inv-date-text">${dt(v)}</span>`;
@@ -6481,15 +6564,20 @@ function sheetHTML(label) {
     ? [[L(noteWord + ' No'), numberText, false], [L(noteWord + ' Date'), esc(dt(m.date)), false], [L('Against Invoice'), `${esc(creditNote.against || '')}${creditNote.againstDate ? ` <span class="cn-against-date">(${esc(dt(creditNote.againstDate))})</span>` : ''}`, false], [L('Place of Supply'), stName(m.pos), false], [L('Reason'), `${esc(L(creditNote.reasonText || ''))}${creditNote.note ? ` – ${esc(creditNote.note)}` : ''}`, false]]
     : quote
     ? [[L('Quotation No'), numberText, false], [L('Quotation Date'), dateInput('Quotation Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Valid Until'), dateInput('Valid Until', m.valid, 'valid'), true]]
-    : [[L(nonGst ? 'Bill No' : 'Invoice No'), numberText, false], [L(nonGst ? 'Bill Date' : 'Invoice Date'), dateInput(nonGst ? 'Bill Date' : 'Invoice Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], [L('Due Date'), dateInput('Due Date', m.due, 'due'), true]];
+    : [[L(nonGst ? 'Bill No' : 'Invoice No'), numberText, false], [L(nonGst ? 'Bill Date' : 'Invoice Date'), dateInput(nonGst ? 'Bill Date' : 'Invoice Date', m.date, 'date'), true], [L('Place of Supply'), stName(m.pos), false], ...(nonGst ? [] : [[L('Reverse Charge'), L('No'), false]]), [L('Due Date'), dateInput('Due Date', m.due, 'due'), true]];   // Rule 46(p): the tax invoice says whether tax is payable on reverse charge
   const metaItems = nonGst ? metaItemsAll.filter(([l]) => l !== L('Place of Supply')) : metaItemsAll;   // a plain bill has no place of supply
   const metaRows = metaItems.map(([l, v, isDate]) => isDate ? `<div>${l}</div><div class="inv-date-cell">${v}</div>` : `<div>${l}</div><div>${v}</div>`).join('');
   const metaChips = metaItems.map(([l, v, isDate]) => `<div class="meta-chip"><span class="meta-chip-label">${l}</span><span class="meta-chip-value ${isDate ? 'inv-date-cell' : ''}">${v}</span></div>`).join('');
   const canToggleGstin = Boolean(c.gstin) && showHsn && !(archivePreviewInvoice && !archivePreviewEditing);
-  const gstinToggle = canToggleGstin
-    ? `<label class="gstin-show-toggle no-print" title="Untick to leave this customer's GSTIN off this invoice (print, PDF and share)"><input type="checkbox" class="form-check-input" data-showgstin="1" ${c.hideGstin ? '' : 'checked'}> Show GSTIN</label>`
+  // (the "Show GSTIN" tick was removed: Rule 46(d) and 49(d) make a registered buyer's GSTIN compulsory.) This slot now holds the old-rate tick.
+  const gstinToggle = taxMode === 'gst' && !quote && !creditNote && !(archivePreviewInvoice && !archivePreviewEditing)
+    ? `<label class="gstin-show-toggle no-print" title="Tick only if the supply or the advance was before 22 September 2025 (section 14): then 12% or 28% can be chosen"><input type="checkbox" class="form-check-input" data-oldrate="1" ${S.meta.oldRate === true ? 'checked' : ''}> Old rate (before 22 Sep 2025)</label>`
     : '';
-  const gstinHiddenNote = canToggleGstin && c.hideGstin ? '<div class="gstin-hidden-note no-print">' + (taxMode === 'gst' ? 'GSTIN is hidden on this invoice. A registered buyer needs it on the bill to claim GST credit.' : 'GSTIN is hidden on this bill. A bill of supply to a registered buyer should show their GSTIN.') + '</div>' : '';
+  const gstinHiddenNote = '';
+  // Rule 53(1A): a credit or debit note to a buyer WITHOUT a GSTIN shows the delivery address and the state name and code too.
+  const unregNoteExtra = creditNote && !String(c.gstin || '').trim()
+    ? `<br><b>${L('Delivery address:')}</b> <span class="address-text">${ml(c.shipSame === false && String(c.shipping || '').trim() ? c.shipping : c.billing)}</span>${m.pos ? `<br><b>${L('State:')}</b> ${esc(stName(m.pos))} (${esc(m.pos)})` : ''}`
+    : '';
   const custInner = `    <div class="cust-header"><b class="cust-section-title cust-heading">${L('Customer Details:')}</b>
       <div class="cust-picker-wrap no-print">
         <input type="text" class="cust-search-input" placeholder="Search or select customer…" value="${esc(c.name)}" data-custpick="1" autocomplete="off">
@@ -6512,7 +6600,7 @@ function sheetHTML(label) {
       </div>
       <span class="cust-name-print">${esc(c.name)}</span>
       <b class="cust-section-title cust-address-label">${L('Address:')}</b>
-      <span class="cust-address cust-address-value fw-light"><span class="address-text">${ml(c.billing)}</span>${c.phone ? `<br><b>${L('Phone:')}</b> ` + esc(c.phone) : ''}${c.email ? `<br><b>${L('Email:')}</b> ` + esc(c.email) : ''}${showCustGstin ? '<br><b>GSTIN:</b> ' + esc(c.gstin) : ''}</span>
+      <span class="cust-address cust-address-value fw-light"><span class="address-text">${ml(c.billing)}</span>${c.phone ? `<br><b>${L('Phone:')}</b> ` + esc(c.phone) : ''}${c.email ? `<br><b>${L('Email:')}</b> ` + esc(c.email) : ''}${showCustGstin ? '<br><b>GSTIN:</b> ' + esc(c.gstin) : ''}${unregNoteExtra}</span>
     <div class="price-list-corner no-print">${quote ? '' : mToggle('ship', 'Shipping address')}${gstinToggle}<select class="form-select form-select-sm price-list-select no-print" data-pricelist="1" aria-label="Price list for this invoice" title="Price list: decides which rate is used when you pick items">${PRICE_LISTS.map(([value, label]) => `<option value="${value}" ${value === normalizePriceList(c.priceList) ? 'selected' : ''}>${label}</option>`).join('')}</select>${gstinHiddenNote}</div>`;
   // "Shipping address:" with a dropdown beside it: same as billing (the default), a saved address, or another address.
   const shipOptions = customerShipOptions(c);
@@ -6823,13 +6911,24 @@ const INVOICE_WATERMARKS = {
   draft: { text: 'DRAFT', label: 'Draft', cls: 'is-draft' }
 };
 
+// The "Welcome!" and "Add your business details" banners: shown on Generate Invoice and on the Dashboard (the other pages hide them).
+function syncWelcomeNotices() {
+  const welcome = $('#firstRunNotice');
+  const noBusiness = !archivePreviewInvoice && !String(S.seller.name || '').trim();
+  const folderIsEmpty = [importedCustomers, catalogItems, archivedInvoices, sellerProfiles, bankProfiles, termsProfiles].every(list => !list.length);
+  if (welcome) welcome.hidden = !(noBusiness && folderIsEmpty && !sampleModeOn());          // the full welcome only while the folder is empty
+  const missing = $('#missingBusinessNotice');
+  if (missing) missing.hidden = !(noBusiness && !folderIsEmpty && !sampleModeOn());          // the folder has data but no business details yet
+}
 function renderInto(target, n = 1) {
   enforceTaxMode();
   closeDiscountMenu();   // a rebuilt sheet would leave the suggestion list pointing at nothing
   closeSelectMenu();
   if (!archivePreviewInvoice) S.style = defaultTemplateStyle();
-  target.innerHTML = LABELS.slice(0, isQuotation() ? 1 : n).map(sheetHTML).join('');   // a quotation is a single copy
-  $('#pm').value = S.priceMode; $('#cp').value = S.copies;
+  const labels = invoiceLabels();
+  target.innerHTML = labels.slice(0, isQuotation() ? 1 : n).map(sheetHTML).join('');   // a quotation is a single copy
+  $('#pm').value = S.priceMode; $('#cp').value = Math.min(+S.copies || 1, labels.length);
+  const thirdCopy = $('#cp').querySelector('option[value="3"]'); if (thirdCopy) thirdCopy.disabled = labels.length < 3;   // a services invoice has no third copy
   $('#paperSel').value = invoicePaper();
   updateInvoiceSettingsSummary();
   if (!archivePreviewInvoice && target === $('#sheets')) {
@@ -6840,12 +6939,7 @@ function renderInto(target, n = 1) {
       $('#mTotalCount').textContent = `${count} item${count === 1 ? '' : 's'}`;
     }
   }
-  const welcome = $('#firstRunNotice');
-  const noBusiness = !archivePreviewInvoice && !String(S.seller.name || '').trim();
-  const folderIsEmpty = [importedCustomers, catalogItems, archivedInvoices, sellerProfiles, bankProfiles, termsProfiles].every(list => !list.length);
-  if (welcome) welcome.hidden = !(noBusiness && folderIsEmpty && !sampleModeOn());          // the full welcome only while the folder is empty
-  const missing = $('#missingBusinessNotice');
-  if (missing) missing.hidden = !(noBusiness && !folderIsEmpty && !sampleModeOn());          // the folder has data but no business details yet
+  syncWelcomeNotices();
   updateSampleBanner();
   syncQuotationToggle();
   refreshCsvConnectionStatus();
@@ -7189,7 +7283,7 @@ function openProfileDrawer(kind, index) {
     upi: 'Enter UPI ID',
     signName: 'Leave empty to use the business name',
     taxName: 'For example Mandi fee',
-    billTitle: 'For example BILL, Cash memo or Bill of Supply',
+    billTitle: 'For example BILL or Cash memo. With a GSTIN the bill always says Bill of Supply.',
     profileName: 'Enter a name for this set',
     terms: 'Enter one term or condition per line'
   };
@@ -7349,12 +7443,13 @@ function turnoverQuestionHTML() {
   const big = gstr1Settings.bigTurnover === true;
   return `<div class="numbering-box" id="turnoverBox">
     <div class="numbering-title">Last year's turnover</div>
-    <div class="form-text">Was your turnover in the last financial year (April to March) above ₹5 crore? If it was, GST needs a 6-digit HSN code on your items (4 digits are enough up to ₹5 crore), and you file GSTR-1 every month. A new business can give its expected turnover.</div>
+    <div class="form-text">Add up ALL your sales (taxable, exempt, nil-rated and exports), without GST, across ALL your GST registrations under the same PAN, in every state. Was the total for the last financial year (April to March) MORE than ₹5 crore? If it was, GST needs a 6-digit HSN code on your items (4 digits are enough up to ₹5 crore), and you file GSTR-1 every month. A new business can give its expected turnover. If you have more than one registration, the total of all of them counts, not just this one.</div>
     <div class="turnover-choice mt-2">
       <label class="form-check-inline"><input type="radio" class="form-check-input" name="turnoverBig" value="no" data-turnover-big ${big ? '' : 'checked'}> No, ₹5 crore or less</label>
       <label class="form-check-inline ms-3"><input type="radio" class="form-check-input" name="turnoverBig" value="yes" data-turnover-big ${big ? 'checked' : ''}> Yes, above ₹5 crore</label>
     </div>
-    ${big ? einvoiceWarningHTML() : ''}
+    <label class="form-check mt-2"><input type="checkbox" class="form-check-input" data-turnover-ever ${gstr1Settings.everBig ? 'checked' : ''}> The same total was more than ₹5 crore in an EARLIER year since 2017-18, even if not last year <small class="text-muted">(e-invoicing then applies from the later of 1 August 2023 or the year after, and does not stop)</small></label>
+    ${einvoiceApplies() ? einvoiceWarningHTML() : ''}
   </div>`;
 }
 
@@ -7610,7 +7705,7 @@ function showGeneratePage() {
   $('#topbarTitle').textContent = isQuotation() ? 'Quotation Preview' : businessTaxMode() === 'gst' ? 'Tax Invoice Preview' : 'Bill Preview';
   $('#topbarIntro').textContent = isQuotation() ? 'Create and preview your quotation.' : businessTaxMode() === 'gst' ? 'Create and preview your GST invoice.' : 'Create and preview your bill.';
   document.title = 'Generate Invoice | GST Invoice Generator';
-  document.body.classList.remove('dashboard-mode');
+  document.body.classList.remove('dashboard-mode', 'on-dashboard');
   refreshCsvConnectionStatus();
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   $('#nav-generate').classList.add('active');
@@ -7677,7 +7772,7 @@ function openEditor(sec) {
   const inSetup = SETUP_TABS.some(([key]) => key === sec);
   $('#dashboardPage').hidden = false;
   $('#sheets').hidden = true;
-  const extraPage = (typeof gstrPageFor === 'function' && gstrPageFor(sec)) || (typeof purchasePageFor === 'function' ? purchasePageFor(sec) : null);   // GST Return (gstr1.js); Suppliers, Purchase Bills, Expenses (purchases.js)
+  const extraPage = (typeof homePageFor === 'function' && homePageFor(sec)) || (typeof gstrPageFor === 'function' && gstrPageFor(sec)) || (typeof purchasePageFor === 'function' ? purchasePageFor(sec) : null);   // GST Return (gstr1.js); Suppliers, Purchase Bills, Expenses (purchases.js)
   const pageTitle = extraPage ? extraPage.title : sec === 'seller' ? 'Seller Info'
     : sec === 'bank' ? 'Bank & UPI'
       : sec === 'terms' ? 'Terms & Conditions'
@@ -7691,6 +7786,8 @@ function openEditor(sec) {
                 : SECT[sec]?.[0] || 'Invoice Settings';
   document.title = `${inSetup ? 'Business & Invoice Setup' : pageTitle} | GST Invoice Generator`;
   document.body.classList.add('dashboard-mode');
+  document.body.classList.toggle('on-dashboard', sec === 'home');   // the Dashboard shows the welcome banner
+  if (sec === 'home') syncWelcomeNotices();
   const descriptions = {
     seller: 'Manage your business identity, contact details and signature shown on invoices.',
     meta: 'Set the invoice number, dates, and place of supply.',
@@ -7699,7 +7796,7 @@ function openEditor(sec) {
     itemDirectory: 'Import, add, edit, and manage products and services in your local catalog.',
     invoiceArchive: 'Search, preview, and manage saved invoice records.',
     trash: 'Deleted invoices, customers and items. Restore them or delete them for good.',
-    reports: 'Your sales, profit and loss, and the GST to pay, for any period. Download any report as CSV, Excel or PDF.',
+    reports: 'Your sales, profit and loss, and the estimated GST position, for any period. Download any report as CSV, Excel or PDF.',
     invoiceTemplates: 'Pick the invoice layout and style used for new invoices.',
     backup: 'Download a ZIP of all your CSV files, restore from one, and set a backup reminder.',
     bank: 'Manage bank transfer and UPI payment details printed on invoices.',
@@ -7732,7 +7829,7 @@ function openEditor(sec) {
           : sec === 'trash' ? trashPageHTML()
           : (sec === 'meta' ? '<div class="meta-fields-grid">' : '') + SECT[sec][1].map(field => fieldHTML(sec, field)).join('') + (sec === 'meta' ? '</div>' + numberingSettingsHTML() + (businessTaxMode() === 'gst' ? turnoverQuestionHTML() : '') : '');
   refreshCsvConnectionStatus();
-  $('#edBody').innerHTML = `<section class="dashboard-card">${inSetup ? setupTabsHTML(sec) : ''}${content}</section>`;
+  $('#edBody').innerHTML = `<section class="dashboard-card ${sec === 'home' ? 'dash-home' : ''}">${inSetup ? setupTabsHTML(sec) : ''}${content}</section>`;
   if (toSignature) {   // the signature is edited with the seller: open the active seller's Edit drawer
     const active = activeProfileIndex('seller');
     if (active >= 0) openProfileDrawer('seller', active);
@@ -7793,6 +7890,7 @@ function renderSetupStep(message = '') {
   $('#sheets').hidden = true;
   document.title = 'Business Setup | GST Invoice Generator';
   document.body.classList.add('dashboard-mode');
+  document.body.classList.remove('on-dashboard');
   const step = SETUP_STEPS[setupStep];
   edSec = step.section;
   highlightEditorSection(step.section);
@@ -8314,6 +8412,12 @@ document.addEventListener('click', e => {   // Remove in the Edit drawer: cleare
   const hint = field.querySelector('[data-upload-name]');
   hint.textContent = 'Removed when you save';
   hint.classList.remove('is-set');
+});
+document.addEventListener('change', e => {   // "Was it above ₹5 crore in an earlier year since 2017-18?"
+  if (!e.target?.matches?.('[data-turnover-ever]')) return;
+  setEverBig(e.target.checked);
+  document.querySelectorAll('#turnoverBox').forEach(box => { box.outerHTML = turnoverQuestionHTML(); });
+  if (e.target.checked) showToast(EINVOICE_WARNING, { type: 'info', duration: 12000 });
 });
 document.addEventListener('change', e => {   // "Is your yearly turnover above ₹5 crore?"
   const choice = e.target?.closest?.('[data-turnover-big]');
@@ -10343,6 +10447,7 @@ let firstVisit = false;   // no data folder remembered in this browser yet (set 
 
 function updateDatabaseGate() {
   if (!databaseGateReady) return;
+  if (typeof refreshStartPage === 'function' && !startDataDrawn && backupDatabaseConnected()) { startDataDrawn = true; setTimeout(refreshStartPage, 0); }   // data connected: draw the Dashboard again once
   const element = document.getElementById('databaseGateModal');
   if (!element) return;
   const connected = backupDatabaseConnected();
@@ -10400,9 +10505,17 @@ document.addEventListener('click', e => {
 
 showGeneratePage();
 render();
+// The app opens on the Dashboard straight away, for everyone. A new business sees it empty with the welcome window on top; once the data
+// folder is loaded the Dashboard is drawn again with the real figures.
+openEditor('home');
+let startDataDrawn = false;   // the Dashboard is redrawn once, when the data folder has loaded
+// Only if the Dashboard is really on screen: edSec stays 'home' after the user leaves for Generate Invoice, so it is not enough on its own.
+function refreshStartPage() { if (edSec === 'home' && !$('#dashboardPage').hidden) openEditor('home'); }
 restoreCsvConnection().finally(() => {
   databaseGateReady = true;
   updateDatabaseGate();
+  startDataDrawn = backupDatabaseConnected();   // already loaded: redraw now. Not connected yet: redraw once, when the folder is connected later
+  refreshStartPage();
 });
 
 
@@ -10511,8 +10624,8 @@ document.addEventListener('click', e => { if (e.target.closest?.('#bulkItemApply
 
 // Show GSTIN (beside the price list): hides or shows the customer's GSTIN on this invoice only. The GSTIN itself stays in the data (tax type, GSTR-1).
 document.addEventListener('change', e => {
-  if (e.target.dataset?.showgstin === undefined) return;
-  if (e.target.checked) delete S.customer.hideGstin; else S.customer.hideGstin = true;
+  if (e.target.dataset?.oldrate === undefined) return;
+  if (e.target.checked) S.meta.oldRate = true; else delete S.meta.oldRate;   // lets 12% / 28% be chosen on this invoice (section 14)
   save();
   render();
 });

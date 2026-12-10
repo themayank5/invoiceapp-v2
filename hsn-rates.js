@@ -1734,7 +1734,7 @@ function hsnSuggestShow(input) {
         <span class="hsn-suggest-body"><b>${esc(item.code)}</b>${item.sac ? ' <small>Service</small>' : ''}<br>${esc(item.text.length > 130 ? item.text.slice(0, 130) + '…' : item.text)}</span></div>`;
     }).join('')
     + (found.total > shown.length ? `<div class="hsn-suggest-more">${found.total - shown.length} more rows. Type more of the code to narrow it.</div>` : '')
-    + `<div class="hsn-suggest-note">Codes from the GST portal's HSN directory. Rates from the GST rate chart (${HSN_RATE_CHART_DATE}); * means no row names the code, so the chart's catch-all rate. Please confirm with your CA.</div>`;
+    + `<div class="hsn-suggest-note">Codes from the GST portal's HSN directory. Rates from the GST rate chart (${HSN_RATE_CHART_DATE}); * means no row names the code, so the chart's catch-all rate. Changes made after that date may be missing (for example from 1 Nov 2026: retreaded tractor tyres 5%, other retreaded tyres 18%, psyllium seed exempt). Only the notification has legal force. Please confirm with your CA.</div>`;
   box.hidden = false;
 }
 function hsnSuggestMark(box, index) {

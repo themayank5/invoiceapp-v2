@@ -21,7 +21,7 @@ const PURCHASES_FILE = 'purchases.csv';
 const SUPPLIES_FILE = 'supplies.csv';
 const SUPPLY_HEADERS = ['id', 'challan_no', 'supply_date', 'supplier_id', 'supplier', 'taxable', 'cgst', 'sgst', 'igst', 'total', 'lines', 'note', 'created', 'bill_id', 'payments'];
 const SUPPLIER_HEADERS = ['id', 'name', 'gstin', 'phone', 'email', 'address', 'state', 'active'];
-const PURCHASE_HEADERS = ['id', 'bill_no', 'bill_date', 'supplier_id', 'supplier', 'taxable', 'cgst', 'sgst', 'igst', 'total', 'lines', 'note', 'created', 'due_date', 'payments', 'from_supplies', 'returns'];
+const PURCHASE_HEADERS = ['id', 'bill_no', 'bill_date', 'supplier_id', 'supplier', 'taxable', 'cgst', 'sgst', 'igst', 'total', 'lines', 'note', 'created', 'due_date', 'payments', 'from_supplies', 'returns', 'credit_blocked'];
 let purchaseFilter = 'all';   // all | paid | part | notpaid | due | overdue
 let suppliers = [];
 let purchases = [];
@@ -43,7 +43,7 @@ function suppliersCsv(list) {
   return `﻿${SUPPLIER_HEADERS.join(',')}\r\n${list.map(s => [s.id, s.name, s.gstin, s.phone, s.email, s.address, s.state, s.active === false ? 'no' : 'yes'].map(csvQuote).join(',')).join('\r\n')}${list.length ? '\r\n' : ''}`;
 }
 function purchasesCsv(list) {
-  return `﻿${PURCHASE_HEADERS.join(',')}\r\n${list.map(b => [b.id, b.billNo, b.billDate, b.supplierId, b.supplierName, money2(b.taxable).toFixed(2), money2(b.cgst).toFixed(2), money2(b.sgst).toFixed(2), money2(b.igst).toFixed(2), money2(b.total).toFixed(2), JSON.stringify(b.lines || []), b.note || '', b.created || '', b.dueDate || '', JSON.stringify(b.payments || []), JSON.stringify(b.fromSupplies || []), JSON.stringify(b.returns || [])].map(csvQuote).join(',')).join('\r\n')}${list.length ? '\r\n' : ''}`;
+  return `﻿${PURCHASE_HEADERS.join(',')}\r\n${list.map(b => [b.id, b.billNo, b.billDate, b.supplierId, b.supplierName, money2(b.taxable).toFixed(2), money2(b.cgst).toFixed(2), money2(b.sgst).toFixed(2), money2(b.igst).toFixed(2), money2(b.total).toFixed(2), JSON.stringify(b.lines || []), b.note || '', b.created || '', b.dueDate || '', JSON.stringify(b.payments || []), JSON.stringify(b.fromSupplies || []), JSON.stringify(b.returns || []), b.blocked ? 'yes' : ''].map(csvQuote).join(',')).join('\r\n')}${list.length ? '\r\n' : ''}`;
 }
 function csvTable(text) {
   const rows = parseCsv(String(text || '').replace(/^﻿/, ''));
@@ -71,7 +71,7 @@ function parseSuppliersCsv(text) {
 }
 function parsePurchasesCsv(text) {
   const t = csvTable(text);
-  const c = { id: t.col('id'), billNo: t.col('billno'), billDate: t.col('billdate'), supplierId: t.col('supplierid'), supplierName: t.col('supplier'), taxable: t.col('taxable'), cgst: t.col('cgst'), sgst: t.col('sgst'), igst: t.col('igst'), total: t.col('total'), lines: t.col('lines'), note: t.col('note'), created: t.col('created'), dueDate: t.col('duedate'), payments: t.col('payments'), fromSupplies: t.col('fromsupplies'), returns: t.col('returns') };
+  const c = { id: t.col('id'), billNo: t.col('billno'), billDate: t.col('billdate'), supplierId: t.col('supplierid'), supplierName: t.col('supplier'), taxable: t.col('taxable'), cgst: t.col('cgst'), sgst: t.col('sgst'), igst: t.col('igst'), total: t.col('total'), lines: t.col('lines'), note: t.col('note'), created: t.col('created'), dueDate: t.col('duedate'), payments: t.col('payments'), fromSupplies: t.col('fromsupplies'), returns: t.col('returns'), blocked: t.col('creditblocked') };
   return t.rows.map(r => {
     const v = k => cell(r, c[k]);
     let lines = [], paid = [], from = [], back = [];
@@ -85,7 +85,7 @@ function parsePurchasesCsv(text) {
       id: v('id') || newRecordId('B'), billNo: v('billNo'), billDate: v('billDate'), supplierId: v('supplierId'), supplierName: v('supplierName'),
       taxable: money2(v('taxable')), cgst: money2(v('cgst')), sgst: money2(v('sgst')), igst: money2(v('igst')), total: money2(v('total')),
       lines: Array.isArray(lines) ? lines : [], note: v('note'), created: v('created'), dueDate: v('dueDate'),
-      payments: cleanPayments(paid)
+      payments: cleanPayments(paid), blocked: /^(yes|true|1)$/i.test(String(v('blocked') || '').trim())   // section 17(5): no GST credit on this bill
     };
   }).filter(b => b.billNo || b.lines.length);
 }
@@ -130,6 +130,7 @@ async function connectPurchaseFiles(directory) {
     supplies = parseSuppliesCsv(c.text); suppliesHandle = c.handle;
   } catch (error) { console.warn('Could not open suppliers.csv / purchases.csv.', error); }
   if (typeof connectExpenseFile === 'function') await connectExpenseFile(directory);
+  if (typeof connectAuditFile === 'function') await connectAuditFile(directory);
 }
 async function reloadPurchaseFiles() {
   try {
@@ -139,20 +140,23 @@ async function reloadPurchaseFiles() {
   } catch (error) { console.warn('Could not read the purchase files.', error); }
   if (typeof reloadExpenseFile === 'function') await reloadExpenseFile();
 }
-function disconnectPurchaseFiles() { suppliers = []; purchases = []; supplies = []; suppliersHandle = null; purchasesHandle = null; suppliesHandle = null; if (typeof disconnectExpenseFile === 'function') disconnectExpenseFile(); }
+function disconnectPurchaseFiles() { if (typeof disconnectAuditFile === 'function') disconnectAuditFile(); suppliers = []; purchases = []; supplies = []; suppliersHandle = null; purchasesHandle = null; suppliesHandle = null; if (typeof disconnectExpenseFile === 'function') disconnectExpenseFile(); }
 async function persistSupplies(list) {
   if (!suppliesHandle) throw new Error('supplies.csv is not connected. Connect the data folder again.');
   await writeFileBytes(suppliesHandle, suppliesCsv(list));
+  if (typeof auditList === 'function') auditList('Stock in', supplies, list, r => r.id || r.challanNo, r => r.challanNo || r.id || 'stock in');   // Rule 56 edit log
   supplies = list;
 }
 async function persistSuppliers(list) {
   if (!suppliersHandle) throw new Error('suppliers.csv is not connected. Connect the data folder again.');
   await writeFileBytes(suppliersHandle, suppliersCsv(list));
+  if (typeof auditList === 'function') auditList('Supplier', suppliers, list, r => r.id, r => r.name || r.id);   // Rule 56 edit log
   suppliers = list;
 }
 async function persistPurchases(list) {
   if (!purchasesHandle) throw new Error('purchases.csv is not connected. Connect the data folder again.');
   await writeFileBytes(purchasesHandle, purchasesCsv(list));
+  if (typeof auditList === 'function') auditList('Purchase bill', purchases, list, r => r.id, r => `${r.billNo || r.id} (${(typeof supplierById === 'function' && supplierById(r.supplierId)?.name) || 'supplier'})`);   // Rule 56 edit log
   purchases = list;
 }
 // Backup: both files go into the ZIP; restore writes them back when the backup has them.
@@ -161,6 +165,7 @@ async function addPurchaseFilesToZip(zip) {
   if (purchasesHandle) zip.file(`csv/${PURCHASES_FILE}`, await (await purchasesHandle.getFile()).text());
   if (suppliesHandle) zip.file(`csv/${SUPPLIES_FILE}`, await (await suppliesHandle.getFile()).text());
   if (typeof addExpenseFileToZip === 'function') await addExpenseFileToZip(zip);
+  if (typeof addAuditFileToZip === 'function') await addAuditFileToZip(zip);
 }
 async function restorePurchaseFilesFromZip(zip) {
   for (const [name, handle, parse] of [[SUPPLIERS_FILE, suppliersHandle, parseSuppliersCsv], [PURCHASES_FILE, purchasesHandle, parsePurchasesCsv], [SUPPLIES_FILE, suppliesHandle, parseSuppliesCsv]]) {
@@ -171,6 +176,7 @@ async function restorePurchaseFilesFromZip(zip) {
   }
   await reloadPurchaseFiles();
   if (typeof restoreExpenseFileFromZip === 'function') await restoreExpenseFileFromZip(zip);
+  if (typeof restoreAuditFileFromZip === 'function') await restoreAuditFileFromZip();
 }
 
 /* ---------- figures ---------- */
@@ -411,7 +417,7 @@ function purchasesPageHTML() {
   const unbilledAll = supplies.filter(s => !supplyIsBilled(s));
   const unbilledMonth = unbilledAll.filter(s => String(s.date).slice(0, 7) === isoMonth(0));
   // Input tax credit: only on bills (not supplies yet), and only from suppliers with a GSTIN.
-  const claimable = b => Boolean(supplierById(b.supplierId)?.gstin);
+  const claimable = b => Boolean(supplierById(b.supplierId)?.gstin) && !b.blocked;
   const gstOf = b => b.cgst + b.sgst + b.igst;
   const netGst = b => gstOf(b) - billReturnedGst(b);   // GST on goods returned is not claimed
   const itc = money2(purchases.filter(claimable).reduce((a, b) => a + netGst(b), 0));
@@ -547,7 +553,7 @@ function purchasesPageHTML() {
     <div class="kpi-grid">
       ${card('kpi-blue', 'Total Purchases', rs(money2(purchases.reduce((a, b) => a + b.total - billReturned(b), 0) + unbilledAll.reduce((a, s) => a + s.total, 0))), `${purchases.length} bill${purchases.length === 1 ? '' : 's'}${unbilledAll.length ? ` + ${unbilledAll.length} suppl${unbilledAll.length === 1 ? 'y' : 'ies'} not billed` : ''}`)}
       ${card('kpi-green', "This Month's Purchases", rs(money2(thisMonth.reduce((a, b) => a + b.total - billReturned(b), 0) + unbilledMonth.reduce((a, s) => a + s.total, 0))), `${thisMonth.length} bill${thisMonth.length === 1 ? '' : 's'}${unbilledMonth.length ? ` + ${unbilledMonth.length} suppl${unbilledMonth.length === 1 ? 'y' : 'ies'}` : ''}`)}
-      ${card('kpi-violet', 'GST Paid (ITC)', rs(itc), `${rs(itcMonth)} this month${notClaimable ? ` · ${rs(notClaimable)} not claimable (supplier without GSTIN)` : ''}${unbilledAll.length ? ' · supplies count once billed' : ''}`)}
+      ${card('kpi-violet', 'GST paid on purchases (estimate)', rs(itc), `${rs(itcMonth)} this month${notClaimable ? ` · ${rs(notClaimable)} not claimable (no supplier GSTIN, or marked as blocked credit)` : ''}${unbilledAll.length ? ' · supplies count once billed' : ''}`)}
       ${owedCard}
     </div>
     ${purchasesHandle ? '' : '<div class="alert alert-warning" role="status">Connect your data folder to add purchases. They are saved in purchases.csv and supplies.csv.</div>'}
@@ -565,6 +571,7 @@ function purchasesPageHTML() {
         </div>
       </div>
     </div>
+    ${tabKey === 'bills' && typeof matchBoxHTML === 'function' ? matchBoxHTML() : ''}
     <div class="customer-directory-table-wrap"><table class="table table-sm table-striped table-hover table-bordered align-middle customer-directory-table purchase-table purchase-tab-${tabKey}">
       <thead class="table-light"><tr>${head}</tr></thead><tbody>${body}</tbody>
     </table></div>
@@ -683,6 +690,7 @@ function renderPurchaseDrawer() {
       <thead><tr><th>Item</th><th class="pb-col-hsn">HSN/SAC</th><th class="pb-col-qty text-end">Qty</th><th class="pb-col-rate text-end">Rate (before GST)</th><th class="pb-col-gst">GST</th><th class="text-end">Amount</th><th></th></tr></thead>
       <tbody>${pbDraft.lines.map(pbLineHTML).join('')}</tbody></table></div>
     <button type="button" class="btn btn-sm btn-outline-primary" data-pb-add-line>+ Add line</button>
+    ${supply ? '' : `<label class="cn-check mt-3"><input type="checkbox" class="form-check-input" name="pbBlocked" ${pbDraft.blocked ? 'checked' : ''}> Credit not allowed (section 17(5)): tick this for food and drink, outdoor catering, cars (up to 13 seats), club or gym fees, health or beauty services, building work for yourself, or personal use. The GST then counts as part of the cost.</label>`}
     <label class="cn-check mt-3"><input type="checkbox" class="form-check-input" name="pbUpdateCost" ${pbDraft.updateCost ? 'checked' : ''}> Update the purchase price in Item Details to these rates</label>
     <div id="pbTotals">${pbTotalsHTML()}</div>
     ${pbPaymentHTML()}
@@ -698,6 +706,7 @@ function openPurchaseDrawer(id = '', { kind = 'bill', supplierId = '', fromSuppl
   pbDraft = rec
     ? { kind, id: rec.id, supplierId: rec.supplierId, billNo: isSupply ? rec.challanNo : rec.billNo, date: isSupply ? rec.date : rec.billDate, dueDate: rec.dueDate || '', fromSupplies: [...(rec.fromSupplies || [])], lines: rec.lines.map(l => ({ ...l, fromSupply: Boolean(rec.fromSupplies?.length) && l.fromSupply !== false })), updateCost: true, note: rec.note || '' }
     : { kind, id: '', supplierId: supplierId || (suppliers.length === 1 ? suppliers[0].id : ''), billNo: '', date: todayISO(), dueDate: '', fromSupplies: [...fromSupplies], lines: [pbBlankLine()], updateCost: true, note: '', ...fresh };
+  pbDraft.blocked = Boolean(rec?.blocked);   // section 17(5)
   if (!rec && fromSupplies.length) {   // the final bill: every supply's items, the same item at the same rate and GST together
     const merged = new Map();
     fromSupplies.map(sid => supplies.find(s => s.id === sid)).filter(Boolean).forEach(s => s.lines.forEach(l => {
@@ -799,7 +808,7 @@ async function savePurchaseBill() {
     }
     if (paidBefore > money2(totals.total - billReturned(old)) + 0.001) return pbError(`After the goods returned (${rs(billReturned(old))}), the bill would be less than what was paid. Check the rates.`);
   }
-  const bill = { id: d.id || newRecordId('B'), returns: old?.returns || [], dueDate: d.dueDate || '', payments, fromSupplies: [...(d.fromSupplies || [])], billNo: String(d.billNo).trim(), billDate: d.date, supplierId: supplier.id, supplierName: supplier.name, taxable: totals.taxable, cgst: totals.cgst, sgst: totals.sgst, igst: totals.igst, total: totals.total, lines, note: String(d.note || '').trim(), created: old?.created || new Date().toISOString() };
+  const bill = { id: d.id || newRecordId('B'), returns: old?.returns || [], dueDate: d.dueDate || '', payments, fromSupplies: [...(d.fromSupplies || [])], billNo: String(d.billNo).trim(), billDate: d.date, supplierId: supplier.id, supplierName: supplier.name, taxable: totals.taxable, cgst: totals.cgst, sgst: totals.sgst, igst: totals.igst, total: totals.total, lines, note: String(d.note || '').trim(), created: old?.created || new Date().toISOString(), blocked: Boolean(d.blocked) };
   const button = $('#purchaseSubmit');
   button.disabled = true;
   try {
@@ -971,6 +980,7 @@ document.addEventListener('change', e => {
   if (t.name === 'pbDue') pbDraft.dueDate = t.value;
   if (t.name === 'pbPayMode') pbDraft.payMode = t.value;
   if (t.name === 'pbUpdateCost') pbDraft.updateCost = t.checked;
+  if (t.name === 'pbBlocked') pbDraft.blocked = t.checked;
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#pbItemHost .add-drawer.is-open')) { e.stopImmediatePropagation(); closeAddDrawer(); return; }

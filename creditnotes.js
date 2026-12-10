@@ -206,7 +206,7 @@ function buildCreditNoteSnapshot(record, draft) {
   delete snap.creditNote; delete snap.debitNote;
   if (isDebit) snap.debitNote = { against: record.invoiceNo, againstDate: record.invoiceDate, reason: reasonKey, reasonText: cnReason(reasonKey, 'debit')[1], mode: 'amount', note: draft.note || '' };
   else snap.creditNote = {
-    against: record.invoiceNo, againstDate: record.invoiceDate, reason: reasonKey, reasonText: cnReason(reasonKey)[1], mode,
+    against: record.invoiceNo, againstDate: record.invoiceDate, reason: reasonKey, reasonText: cnReason(reasonKey)[1], mode, taxReturned: draft.taxReturned || '',
     restock: mode === 'return' && Boolean(draft.restock), note: draft.note || '',
     refund: draft.refund && draft.refund.amount > 0 ? draft.refund : null
   };
@@ -216,12 +216,29 @@ function buildCreditNoteSnapshot(record, draft) {
 /* ---------- the drawer ---------- */
 let cnDraft = null;
 let cnTrigger = null;
+let cnLateOK = false;   // the user has already confirmed saving a credit note past its deadline
+// Section 34(2) proviso: a credit note to a buyer WITHOUT a GSTIN cuts your tax only if the GST was not passed on to someone else, in practice given back to the buyer.
+const cnNeedsTaxReturned = () => { const r = archivedInvoices[cnDraft?.index]; return Boolean(r) && cnDraft.kind !== 'debit' && taxModeOf(r.snapshot?.seller) === 'gst' && !gstr1CustomerGstin(r); };
+function cnBuyerHTML() {
+  if (!cnNeedsTaxReturned()) return '<div id="cnBuyer"></div>';
+  const v = cnDraft.taxReturned;
+  return `<div id="cnBuyer" class="cn-deadline"><label class="customer-drawer-field mb-1">The buyer has no GSTIN. Was the GST on this note given back to the buyer (refunded, or taken off what they owe)?<select class="form-select" name="cnTaxReturned"><option value="">Choose…</option><option value="yes" ${v === 'yes' ? 'selected' : ''}>Yes, given back</option><option value="no" ${v === 'no' ? 'selected' : ''}>No, not given back</option></select></label>${v === 'no' ? '<div class="mt-1 text-danger-emphasis">If the GST was not given back, this note cannot reduce your tax (section 34(2)). Ask your accountant.</div>' : '<div class="mt-1">Keep proof, such as the refund record or a cash memo.</div>'}</div>`;
+}
+// Section 34(2): the last date for a credit note, shown under the date box (red when the note is dated after it).
+function cnDeadlineHTML() {
+  const record = archivedInvoices[cnDraft?.index];
+  if (!record || cnDraft.kind === 'debit' || !creditNoteDeadlineText(record.invoiceDate)) return '<div id="cnDeadline"></div>';
+  const last = creditNoteDeadlineText(record.invoiceDate);
+  return creditNoteIsLate(record.invoiceDate, cnDraft.date)
+    ? `<div id="cnDeadline" class="cn-deadline is-late" role="alert"><b>This credit note is dated after ${last}.</b> That is the last date for a credit note against an invoice of this financial year (section 34(2)). After it, the credit note cannot reduce your tax. You can still save it, but ask your accountant first.</div>`
+    : `<div id="cnDeadline" class="cn-deadline">Last date for a credit note against this invoice: <b>${last}</b> (section 34(2)). A registered buyer must also reduce the credit they claimed.</div>`;
+}
 
 function newCnDraft(index, kind = 'credit') {
   const record = archivedInvoices[index];
   return {
     kind, index: record ? index : -1, customer: record ? record.customerName : '', fixed: Boolean(record),
-    reason: kind === 'debit' ? 'rate' : 'return', date: todayISO(), qty: {}, amt: {}, restock: true, excess: 'credit', refundMode: defaultPayMode(), refundRef: '', note: ''
+    reason: kind === 'debit' ? 'rate' : 'return', date: todayISO(), qty: {}, amt: {}, restock: true, excess: 'credit', refundMode: defaultPayMode(), refundRef: '', note: '', taxReturned: ''
   };
 }
 
@@ -304,6 +321,8 @@ function renderCreditNoteDrawer() {
       <label class="customer-drawer-field">${Word} date<input class="form-control" type="date" name="cnDate" value="${esc(cnDraft.date)}" min="${esc(record.invoiceDate || '')}"></label>
       <label class="customer-drawer-field">Reason<select class="form-select" name="cnReason">${(kind === 'debit' ? SALE_DN_REASONS : CN_REASONS).map(([k, l]) => `<option value="${k}" ${k === cnDraft.reason ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
+    ${cnDeadlineHTML()}
+    ${cnBuyerHTML()}
     <div class="cn-lines-wrap">${cnLinesHTML(record)}</div>
     <div id="cnSummary">${cnSummaryHTML()}</div>
     <label class="customer-drawer-field cn-note">Note <small class="text-muted">(optional, printed on the ${word})</small><input class="form-control" name="cnNote" maxlength="200" autocomplete="off" value="${esc(cnDraft.note)}"></label>
@@ -316,6 +335,7 @@ function openCreditNoteDrawer(index = -1, kind = 'credit') {
   if (record && record.status !== 'saved') return;
   if (kind === 'credit' && record && money2(record.total) + debitedTotal(record.invoiceNo) - creditedTotal(record.invoiceNo) <= 0.009) { showToast(`Invoice ${record.invoiceNo} is already fully credited.`, { type: 'info' }); return; }
   cnDraft = newCnDraft(index, kind);
+  cnLateOK = false;
   $('#creditNoteTitle').textContent = kind === 'debit' ? 'New debit note' : 'New credit note';
   $('#creditNoteSubmit').textContent = kind === 'debit' ? 'Save debit note' : 'Save credit note';
   if (record && record.invoiceDate > cnDraft.date) cnDraft.date = record.invoiceDate;
@@ -370,6 +390,11 @@ async function saveCreditNote() {
   const f = cnFigures();
   if (!(f.total > 0)) return showCreditNoteError(mode === 'return' ? 'Enter the quantity returned for at least one item.' : isDebit ? 'Enter the amount to add for at least one item.' : 'Enter the amount to credit for at least one item.', $(mode === 'return' ? '[data-cn-qty]:not([disabled])' : '[data-cn-amt]:not([disabled])'));
   if (!isDebit && f.total > f.maxCredit + 0.01) return showCreditNoteError(`The credit note (${rs(f.total)}) is more than what is left on the invoice (${rs(f.maxCredit)}).`);
+  if (!isDebit && creditNoteIsLate(record.invoiceDate, date) && !cnLateOK) {
+    confirmDestructiveAction({ title: 'This credit note is past its deadline', message: `It is dated after ${creditNoteDeadlineText(record.invoiceDate)}, the last date for a credit note against invoice ${record.invoiceNo} (section 34(2)). After that date a credit note cannot reduce your tax. Save it anyway?`, confirmLabel: 'Save anyway', action: () => { cnLateOK = true; saveCreditNote(); } });
+    return;
+  }
+  if (cnNeedsTaxReturned() && !cnDraft.taxReturned) return showCreditNoteError('Say whether the GST on this note was given back to the buyer.', $('[name="cnTaxReturned"]'));
   const no = isDebit ? nextSalesDebitNoteNumber(date) : nextCreditNoteNumber(date);
   const refund = f.excess > 0 && cnDraft.excess === 'refund' ? { amount: f.excess, mode: cnDraft.refundMode, reference: cnDraft.refundRef.trim(), date } : null;
   const snapshot = buildCreditNoteSnapshot(record, { ...cnDraft, no, refund });
@@ -408,7 +433,8 @@ function readCnField(t) {
     renderCreditNoteDrawer();
     return;
   }
-  if (t.name === 'cnDate') { cnDraft.date = t.value; return; }
+  if (t.name === 'cnDate') { cnDraft.date = t.value; cnLateOK = false; const box = $('#cnDeadline'); if (box) box.outerHTML = cnDeadlineHTML(); return; }
+  if (t.name === 'cnTaxReturned') { cnDraft.taxReturned = t.value; const box = $('#cnBuyer'); if (box) box.outerHTML = cnBuyerHTML(); return; }
   if (t.name === 'cnRestock') { cnDraft.restock = t.checked; return; }
   if (t.name === 'cnExcess') { cnDraft.excess = t.value; $('#cnSummary').innerHTML = cnSummaryHTML(); return; }
   if (t.name === 'cnRefundMode') { cnDraft.refundMode = t.value; return; }
