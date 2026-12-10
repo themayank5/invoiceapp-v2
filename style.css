@@ -10180,3 +10180,60 @@ body.on-dashboard .first-run-notice { margin: 12px 24px 0; border-radius: 12px; 
 /* Dashboard period dropdowns: the same plain select as the other pages (Reports, View All Invoices), with the same small "Period" label */
 .dash-range-pick { display: flex; align-items: center; gap: 8px; margin: 0; }
 .dash-range-pick .form-select { width: auto; min-width: 170px; }
+
+/* GST Return page: the extra tabs */
+.gstr-soon { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 0.64rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; vertical-align: middle; }
+.gstr-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }   /* one line; it scrolls sideways when the tabs are wider than the page */
+.gstr-tabs .archive-tab { flex: none; white-space: nowrap; }
+.gstr-tabs::-webkit-scrollbar { height: 6px; }
+.gstr-tabs::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; }
+.gstr-more-card { margin-top: 0; }
+.gstr-more-row { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px; padding: 10px 0; border-top: 1px solid #f1f5f9; font-size: 0.92rem; }
+.gstr-more-label { font-size: 0.74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #64748b; padding-top: 2px; }
+@media (max-width: 700px) { .gstr-more-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.gstr-tabs .archive-tab { padding-left: 14px; padding-right: 14px; }
+
+/* ══ Report and GST Return tables: the same look as the list pages (Invoices, Customers, Purchases): dark header with small capitals, roomy rows ══ */
+.report-table, .gstr1-table, .gstr3b-table, .rp-gst-heads { font-size: 12px; border-color: #e2e8f0; }
+.report-table > thead > tr > th,
+.gstr1-table > thead > tr > th,
+.gstr3b-table > thead > tr > th,
+.rp-gst-heads > thead > tr > th {
+  --bs-table-bg: var(--sb-bg);
+  --bs-table-color: #f1f5f9;
+  background-color: var(--sb-bg) !important;
+  color: #f1f5f9 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: none !important;
+  padding: 15px 12px;
+  vertical-align: middle;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+.report-table > tbody > tr > *, .gstr1-table > tbody > tr > *, .gstr3b-table > tbody > tr > *, .rp-gst-heads > tbody > tr > * { padding: 10px 12px; border-color: #e2e8f0; }
+.report-table > tfoot > tr > *, .gstr1-table > tfoot > tr > * { padding: 10px 12px; }
+/* the wide GSTR-1 tables get a little less padding so more columns fit before they scroll sideways */
+.gstr1-table > thead > tr > th { padding: 12px 9px; }
+.gstr1-table > tbody > tr > *, .gstr1-table > tfoot > tr > * { padding: 8px 9px; }
+
+/* Needs your attention: a count badge, a title and one line, and a quiet link; five rows show and the rest scroll */
+.dash-attn-2 { list-style: none; margin: 0; padding: 0; display: block; }
+.dash-card .dash-attn-2 li { display: flex; align-items: center; gap: 14px; padding: 12px 4px; border: 0; border-bottom: 1px solid #f1f5f9; border-radius: 0; background: transparent; }
+.dash-card .dash-attn-2 li:last-child { border-bottom: 0; }
+.dash-attn-badge { flex: none; min-width: 38px; height: 38px; padding: 0 8px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; font-size: 0.95rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.dash-attn-2 li.is-bad .dash-attn-badge { background: #fee2e2; color: #b91c1c; }
+.dash-attn-2 li.is-warn .dash-attn-badge { background: #fef3c7; color: #b45309; }
+.dash-attn-2 li.is-info .dash-attn-badge { background: #dbeafe; color: #1d4ed8; }
+.dash-attn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dash-attn-title { font-size: 0.95rem; font-weight: 650; color: #0f172a; }
+.dash-attn-detail { font-size: 0.8rem; color: #64748b; overflow-wrap: anywhere; }
+.dash-allclear { display: flex; align-items: center; justify-content: center; gap: 10px; color: #166534; font-weight: 600; }
+.dash-allclear span { width: 28px; height: 28px; border-radius: 50%; background: #dcfce7; display: inline-flex; align-items: center; justify-content: center; }
+.dash-attn-scroll { max-height: 340px; overflow-y: auto; border-bottom: 0; padding-right: 8px; scrollbar-gutter: stable; }
+.dash-attn-scroll .dash-attn-2 li:last-child { border-bottom: 0; }
+@media (max-width: 575px) { .dash-attn-2 li { flex-wrap: wrap; } .dash-attn-2 .dash-link { margin-left: 52px; } }
+.gstr-tabs { overflow-y: hidden; }
+.gstr-tabs::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+.gstr-tabs::-webkit-scrollbar-track { background: transparent; }

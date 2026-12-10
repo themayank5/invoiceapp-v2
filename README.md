@@ -115,14 +115,15 @@ The sample folder holds made-up data so every feature has something to show:
   Quintal, Kg, Crate and Bunch that carry a made-up fee %
 - a sample business, **Sunrise Traders**, with a logo, a signature, bank and UPI details, and terms, and 7 more sellers
   on every tax type: Ocean Mart (GST); Green Valley Foods ("Market fee"), Metro Supplies ("Handling fee") and **Sabji Mandi
-  Traders** ("Mandi fee") on their own tax; Lotus Enterprises (BILL OF SUPPLY) and **Fresh Fruit Cart** (CASH MEMO) with no
+  Traders** ("Mandi fee") on their own fee (none of them has a GSTIN: a seller with a GSTIN must charge GST); Lotus Enterprises (BILL OF SUPPLY, has a GSTIN) and **Fresh Fruit Cart** (CASH MEMO) with no
   tax; **Bharat Kirana Store** (Lucknow) is on the composition scheme. Press **Use** on a seller in Seller Info to see the invoice, the items and the reports change
 - 8 saved invoices (5 with GST, one own-tax bill, one no-tax bill, one composition bill of supply), 2 quotations and 2 drafts dated June to November 2026, plus examples of corrections: a credit note, a debit note, a credit note that was cancelled and a duplicate invoice that was cancelled
   (choose **All time** in Reports), with Paid and Not paid stamps, CGST/SGST and IGST, a discount and a round-off, and the
   payments received (one invoice part paid)
 - 6 suppliers and 7 purchase bills (one part paid and overdue, one not paid), and 5 challans from Bright Electricals:
   October's two are in final bill BE/3290, November's three are not billed yet (one has an advance paid)
-- 19 expenses (phone, electricity, repairs, transport and more), so Profit & loss and GST to pay have figures
+- 20 expenses (phone, electricity, repairs, transport and more), so Profit & loss and the estimated GST position have figures; one of them (a staff lunch) is marked "Credit not allowed" (section 17(5))
+- GST rates as in force since 22 September 2025 (5%, 18%, 40%; no 12% or 28%) and HSN codes from the official list
 
 An older sample folder does not have the newer files (purchases, challans, expenses). Download the sample again to see
 them.

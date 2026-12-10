@@ -97,6 +97,7 @@ async function matchBuildFile(period) {
 
 /* ---------- the box on the Purchases page ---------- */
 function matchBoxHTML() {
+  if (typeof GSTR2B_VISIBLE !== 'undefined' && !GSTR2B_VISIBLE) return '';   // hidden for now (see gstr-more.js)
   try {
     const periods = matchPeriodList();
     if (!periods.some(p => p.id === matchPeriod)) matchPeriod = periods[1]?.id || periods[0].id;   // the month just ended
@@ -117,7 +118,7 @@ document.addEventListener('toggle', e => { if (e.target?.matches?.('[data-match-
 document.addEventListener('change', e => {
   if (!e.target?.matches?.('[data-match-period]')) return;
   matchPeriod = e.target.value; matchOpen = true;
-  openEditor('purchases');
+  openEditor(edSec === 'gstr' ? 'gstr' : 'purchases');
 });
 document.addEventListener('click', async e => {
   const button = e.target?.closest?.('[data-match-download]');

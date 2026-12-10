@@ -114,18 +114,20 @@ function dashMonth() {
 /* ---------- 3. Needs your attention ---------- */
 function dashAttention() {
   const b = window.dashboardBridge, items = [], t = todayISO();
-  const add = (level, text, go, label = 'Open') => items.push({ level, text, go, label });
+  // n: the number shown in the badge; title: what it is; detail: one line of what to do or how much
+  const add = (level, n, title, detail, go, label = 'Open') => items.push({ level, n, title, detail, go, label });
+  const plural = (n, one, many) => (n === 1 ? one : many);
   const rd = b.receivables();
-  if (rd.totals.overdueCount) add('bad', `<b>${rd.totals.overdueCount} invoice${rd.totals.overdueCount === 1 ? ' is' : 's are'} overdue</b>: customers owe you ${rs(rd.totals.overdue)} past the due date.`, 'report:receivables');
-  if (rd.totals.soonCount) add('warn', `<b>${rd.totals.soonCount} invoice${rd.totals.soonCount === 1 ? ' is' : 's are'} due soon</b>: ${rs(rd.totals.soon)} comes due in the next few days.`, 'report:receivables');
+  if (rd.totals.overdueCount) add('bad', rd.totals.overdueCount, plural(rd.totals.overdueCount, 'Invoice overdue', 'Invoices overdue'), `Customers owe you ${rs(rd.totals.overdue)} past the due date`, 'report:receivables');
+  if (rd.totals.soonCount) add('warn', rd.totals.soonCount, plural(rd.totals.soonCount, 'Invoice due soon', 'Invoices due soon'), `${rs(rd.totals.soon)} comes due in the next few days`, 'report:receivables');
   const bills = (typeof purchases !== 'undefined' ? purchases : []).map(bill => ({ bill, st: billPayState(bill) })).filter(x => x.st.due > 0);
   const lateBills = bills.filter(x => x.st.overdue), weekEnd = dashDays(t, 7);
   const soonBills = bills.filter(x => !x.st.overdue && x.bill.dueDate && x.bill.dueDate <= weekEnd);
-  if (lateBills.length) add('bad', `<b>${lateBills.length} supplier bill${lateBills.length === 1 ? ' is' : 's are'} overdue</b>: you owe ${rs(money2(lateBills.reduce((a, x) => a + x.st.due, 0)))}.`, 'purchases');
-  if (soonBills.length) add('warn', `<b>${soonBills.length} supplier bill${soonBills.length === 1 ? '' : 's'} due this week</b>: ${rs(money2(soonBills.reduce((a, x) => a + x.st.due, 0)))}.`, 'purchases');
+  if (lateBills.length) add('bad', lateBills.length, plural(lateBills.length, 'Supplier bill overdue', 'Supplier bills overdue'), `You owe ${rs(money2(lateBills.reduce((a, x) => a + x.st.due, 0)))}`, 'purchases');
+  if (soonBills.length) add('warn', soonBills.length, plural(soonBills.length, 'Supplier bill due this week', 'Supplier bills due this week'), `${rs(money2(soonBills.reduce((a, x) => a + x.st.due, 0)))} to pay`, 'purchases');
   if (b.ewayOn() && typeof ewayTabEntries === 'function') {
     const recent = ewayTabEntries('needed', r => String(r.invoiceDate || '').slice(0, 10) >= dashDays(t, -15)).length;
-    if (recent) add('warn', `<b>${recent} recent invoice${recent === 1 ? '' : 's'} may need an e-way bill</b> (over ₹50,000 with goods, dated in the last 15 days, no number saved yet).`, 'archive:eway');
+    if (recent) add('warn', recent, plural(recent, 'E-way bill to check', 'E-way bills to check'), 'Invoices over ₹50,000 with goods, from the last 15 days, with no e-way bill number saved', 'archive:eway');
   }
   if (businessTaxMode() === 'gst' && typeof gstr1PeriodList === 'function') {
     try {
@@ -133,21 +135,22 @@ function dashAttention() {
       if (period && !gstr1Settings.filed.includes(period.id)) {
         const data = gstr1Data(period, '');
         const errors = data.empty ? 0 : data.problems.filter(p => p.level === 'error').length;
-        if (errors) add('bad', `<b>GSTR-1 for ${esc(period.label)} has ${errors} problem${errors === 1 ? '' : 's'} to fix</b> before you file it.`, 'gstr', 'Fix');
-        else if (!data.empty) add('info', `<b>GSTR-1 for ${esc(period.label)} is ready to check</b> and not marked as filed yet.`, 'gstr', 'Open');
+        if (errors) add('bad', errors, `GSTR-1 for ${period.label}`, `${plural(errors, 'Problem', 'Problems')} to fix before you file it`, 'gstr', 'Fix');
+        else if (!data.empty) add('info', '✓', `GSTR-1 for ${period.label}`, 'Ready to check, and not marked as filed yet', 'gstr');
       }
     } catch (error) { /* the GST return page shows its own problems */ }
   }
   const drafts = archivedInvoices.filter(r => r.status === 'draft' && r.snapshot?.docType !== 'quotation').length;
   const quotes = archivedInvoices.filter(r => r.status === 'quotation').length;
-  if (drafts) add('info', `<b>${drafts} draft invoice${drafts === 1 ? '' : 's'}</b> not finished yet.`, 'archive:draft');
-  if (quotes) add('info', `<b>${quotes} open quotation${quotes === 1 ? '' : 's'}</b> not turned into an invoice.`, 'archive:quotation');
+  if (drafts) add('info', drafts, plural(drafts, 'Draft invoice', 'Draft invoices'), 'Started but not finished', 'archive:draft');
+  if (quotes) add('info', quotes, plural(quotes, 'Open quotation', 'Open quotations'), 'Not turned into an invoice yet', 'archive:quotation');
   const low = b.lowStock();
-  if (low) add('warn', `<b>${low} item${low === 1 ? ' is' : 's are'} low or out of stock.</b>`, 'items');
-  const icon = { bad: '●', warn: '●', info: '●' };
-  return `<section class="dash-card"><div class="dash-card-head"><div><h3 class="dash-card-title">Needs your attention</h3><span class="dash-card-date">${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'} to look at` : 'all clear'}</span></div></div>
-    ${items.length ? `<div class="${items.length > 5 ? 'dash-attn-scroll' : ''}" ${items.length > 5 ? 'tabindex="0" aria-label="Things that need attention, scroll for more"' : ''}><ul class="dash-attn">${items.map(i => `<li class="is-${i.level}"><span class="dash-dot">${icon[i.level]}</span><span class="dash-attn-text">${i.text}</span>${dashGo(i.go, i.label)}</li>`).join('')}</ul></div>${items.length > 5 ? `<div class="dash-card-foot">Showing 5 at a time: scroll the list for the other ${items.length - 5}.</div>` : ''}`
-      : '<div class="gstr1-status is-ok"><b>Nothing needs your attention right now.</b></div>'}</section>`;
+  if (low) add('warn', low, plural(low, 'Item low on stock', 'Items low on stock'), 'Low or out of stock: check before you sell', 'items');
+  const scroll = items.length > 5;
+  const rows = items.map(i => `<li class="is-${i.level}"><span class="dash-attn-badge">${esc(String(i.n))}</span><div class="dash-attn-main"><span class="dash-attn-title">${esc(i.title)}</span><span class="dash-attn-detail">${esc(i.detail)}</span></div>${dashGo(i.go, `${i.label} →`, 'dash-link')}</li>`).join('');
+  return `<section class="dash-card"><div class="dash-card-head"><div><h3 class="dash-card-title">Needs your attention</h3><span class="dash-card-date">${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'} to look at${scroll ? ' · scroll for more' : ''}` : 'all clear'}</span></div></div>
+    ${items.length ? `<div class="${scroll ? 'dash-attn-scroll' : ''}" ${scroll ? 'tabindex="0" aria-label="Things that need attention, scroll for more"' : ''}><ul class="dash-attn dash-attn-2">${rows}</ul></div>`
+      : '<div class="dash-empty dash-allclear"><span>✓</span> Nothing needs your attention right now.</div>'}</section>`;
 }
 
 /* ---------- 4. Money to collect and to pay ---------- */

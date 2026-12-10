@@ -353,7 +353,7 @@ function gstr1SectionFigures(data, key) {
 const gstr1Money = v => (v < 0 ? `−${rs(-v)}` : rs(v));
 const gstr1StateName = code => (code ? `${code} · ${stName(code)}` : '—');
 function gstr1Table(head, rows) {
-  return `<div class="gstr1-table-wrap"><table class="table table-sm table-bordered align-middle report-table gstr1-table"><thead><tr>${head.map(([h, num]) => `<th class="${num ? 'text-end' : ''}">${h}</th>`).join('')}</tr></thead>
+  return `<div class="gstr1-table-wrap"><table class="table table-sm table-striped table-hover table-bordered align-middle report-table gstr1-table"><thead><tr>${head.map(([h, num]) => `<th class="${num ? 'text-end' : ''}">${h}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td class="${head[i][1] ? 'text-end text-nowrap' : ''}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 const gstr1DocLink = d => `<button type="button" class="btn btn-link p-0 gstr1-link" data-invoice-view="${d.index}" title="View this document">${esc(d.no)}</button>`;
